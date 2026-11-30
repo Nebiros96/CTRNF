@@ -1012,6 +1012,11 @@ function requestSave(mode) {
       setStatus("rally-status", "enter the lap count as a whole number", true);
       return;
     }
+    if (Number(laps) > 50) {
+      setStatus("rally-status", "the maximum is 50 laps", true);
+      $("laps").focus();
+      return;
+    }
     const scoreLimit = impossibleScoreError(score);
     if (scoreLimit) {
       setStatus("rally-status", scoreLimit, true);
@@ -1714,7 +1719,7 @@ function showProfileState(data) {
     ["Skin bonus", skinMilli == null ? "—" : `+${(skinMilli / 1000).toFixed(3)}`],
     ["Item bonus", itemBonus == null ? "—" : `+${Number(itemBonus).toFixed(3)}`],
     ["Global multiplier", globalBonus == null ? "—" : formatFactor(globalBonus)],
-    ["Wumpacoins earned from recorded races", formatCoins(earnedCoins), "/wumpacoin.webp"],
+    ["Total Wumpacoins Earned", formatCoins(earnedCoins), "/wumpacoin.webp"],
     ["Crates acquired", formatScore(acquiredCrates), "https://static.wikia.nocookie.net/crashban/images/d/dc/Fusion_crate_smash_icon.png/revision/latest?cb=20250509125607"],
   ];
   root.innerHTML = `
@@ -2756,8 +2761,20 @@ function showRallyState(data) {
   const track = data.current_track?.track_clean || "null";
   $("rally-leader-track").textContent = track;
   renderRallyTrackPicker(data);
-  $("kpi-rally-records").textContent = String(data.summary?.records ?? 0);
-  $("kpi-rally-tracks").textContent = String((data.catalog || []).filter((row) => Number(row.records) > 0).length);
+  const trackLevel = Number(data.track_level);
+  const hasTrackLevel = data.track_level != null && Number.isFinite(trackLevel);
+  const level = hasTrackLevel ? Math.max(0, Math.min(9, trackLevel)) : 0;
+  $("rally-track-level").textContent = hasTrackLevel ? String(level) : "—";
+  const relic = hasTrackLevel ? [...workshopRelics].reverse().find(item => level >= item.level) : null;
+  const relicImage = $("rally-track-relic");
+  relicImage.hidden = !hasTrackLevel;
+  relicImage.classList.toggle("is-locked", hasTrackLevel && !relic);
+  if (hasTrackLevel) {
+    relicImage.src = (relic || workshopRelics[0]).url;
+    relicImage.alt = relic ? `${relic.name} relic` : "Sapphire relic not yet unlocked";
+  } else { relicImage.removeAttribute("src"); relicImage.alt = ""; }
+  $("kpi-rally-track-bonus").textContent = data.selection_bonuses ? (data.selection_bonuses.track / 1000).toFixed(3) : "—";
+  $("kpi-rally-character-bonus").textContent = data.selection_bonuses ? (data.selection_bonuses.character / 1000).toFixed(3) : "—";
   const stats = data.indicators;
   paintIndicator("rally-ind-records", String(stats?.records ?? 0));
   paintIndicator("rally-ind-laps", formatScore(stats?.total_laps ?? 0));
@@ -2929,6 +2946,12 @@ $("progress-search").addEventListener("input", () => {
 });
 
 $("rally-save").addEventListener("click", () => requestSave("rally_ring"));
+$("laps").addEventListener("input", () => {
+  const value = $("laps").value.trim();
+  const overLimit = /^\d+$/.test(value) && Number(value) > 50;
+  $("laps-error").hidden = !overLimit;
+  $("laps").setAttribute("aria-invalid", String(overLimit));
+});
 $("score").addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();

@@ -56,12 +56,12 @@
     <section id="view-register" hidden>
       <div class="layout">
         <div class="register-side">
-        <section class="panel">
-          <h2>Log a time</h2>
+        <section class="panel rally-entry">
+          <div class="rally-entry-heading"><h2>Log a time</h2></div>
 
-          <div class="asset">
-            <div id="track-image" class="null-image">null</div>
-            <div>
+          <div class="rally-track-card">
+            <div id="track-image" class="null-image rally-track-banner">null</div>
+            <div class="rally-track-content">
               <div class="meta">TRACK</div>
               <div id="track-name" class="name">null</div>
               <div id="track-picker" class="track-menu" hidden>
@@ -73,12 +73,14 @@
             </div>
           </div>
 
-          <div class="asset">
-            <div id="skin-image" class="null-image"></div>
-            <div>
-              <div class="meta">CHARACTER</div>
+          <div class="rally-entry-character">
+            <div class="rally-character-title">Character</div>
+            <div class="rally-character-main">
+              <div id="skin-image" class="null-image"></div>
+              <div class="rally-entry-details">
               <div id="skin-name" class="name">Choose a character</div>
               <div id="skin-raw" class="meta"></div>
+              </div>
             </div>
           </div>
 
@@ -86,7 +88,7 @@
             <label for="time">Time · M:SS:CC</label>
             <input id="time" type="text" placeholder="1:25:03" autocomplete="off">
           </div>
-          <button id="save" class="button" type="button" disabled>Save record</button>
+          <button id="save" class="button rally-entry-save" type="button" disabled>Save record</button>
           <div id="status" class="status" role="status">Ready</div>
         </section>
 
@@ -146,26 +148,19 @@
     <section id="view-rally">
       <div class="layout">
         <div class="register-side">
-          <section class="panel">
-            <h2>Log a score</h2>
-            <div class="asset"><div id="rally-track-image" class="null-image">null</div><div><div class="meta">TRACK</div><div id="rally-track-name" class="name">null</div><div id="rally-track-picker" class="track-menu" hidden><button type="button" class="track-menu-button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose a track"><span class="track-menu-value">Choose a track</span></button><div class="track-menu-panel" role="listbox" hidden></div></div></div></div>
-            <div class="asset"><div id="rally-skin-image" class="null-image"></div><div><div class="meta">CHARACTER</div><div id="rally-skin-name" class="name">Choose a character</div><div id="rally-skin-raw" class="meta"></div></div></div>
-            <div class="field"><label for="score">Score</label><input id="score" type="text" inputmode="numeric" placeholder="100452" autocomplete="off"></div>
-            <div class="field"><label for="laps">Laps</label><input id="laps" type="text" inputmode="numeric" placeholder="3" autocomplete="off"></div>
-            <button id="rally-save" class="button" type="button" disabled>Save record</button>
-            <div id="rally-status" class="status" role="status">Ready</div>
-          </section>
-          <section class="panel kpi-panel" aria-label="Ring Rally summary">
-            <div class="kpis">
-              <div class="kpi">
-                <div class="stat-label">Records</div>
-                <div id="kpi-rally-records" class="kpi-value">0</div>
-              </div>
-              <div class="kpi">
-                <div class="stat-label">Tracks with a score</div>
-                <div id="kpi-rally-tracks" class="kpi-value">0</div>
+          <section class="panel rally-entry">
+            <div class="rally-entry-heading"><h2>Log a score</h2></div>
+            <div class="rally-track-card">
+              <div id="rally-track-image" class="null-image rally-track-banner">null</div>
+              <div class="rally-track-content"><div class="meta">TRACK</div><div id="rally-track-name" class="name">null</div><div id="rally-track-picker" class="track-menu" hidden><button type="button" class="track-menu-button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose a track"><span class="track-menu-value">Choose a track</span></button><div class="track-menu-panel" role="listbox" hidden></div></div>
+                <div class="rally-track-metrics"><div class="rally-track-level"><img id="rally-track-relic" alt="" hidden><div><span>Track level</span><strong id="rally-track-level">—</strong></div></div><div class="rally-bonus"><span>Track bonus</span><strong id="kpi-rally-track-bonus">—</strong></div></div>
               </div>
             </div>
+            <div class="rally-entry-character"><div class="rally-character-title">Character</div><div class="rally-character-main"><div id="rally-skin-image" class="null-image"></div><div class="rally-entry-details"><div id="rally-skin-name" class="name">Choose a character</div><div id="rally-skin-raw" class="meta"></div></div></div><div class="rally-character-footer"><span>Character bonus</span><strong id="kpi-rally-character-bonus">—</strong></div></div>
+            <div class="rally-entry-fields"><div class="field"><label for="score">Score</label><input id="score" type="text" inputmode="numeric" placeholder="100452" autocomplete="off"></div>
+            <div class="field"><label for="laps">Laps <span class="rally-laps-limit">· max 50</span></label><input id="laps" type="text" inputmode="numeric" placeholder="3" autocomplete="off" aria-describedby="laps-limit laps-error"><span id="laps-limit" class="sr-only">Maximum 50 laps</span><span id="laps-error" class="rally-laps-error" role="status" hidden>Maximum 50 laps</span></div></div>
+            <button id="rally-save" class="button" type="button" disabled>Save record</button>
+            <div id="rally-status" class="status" role="status">Ready</div>
           </section>
           <section class="panel" aria-label="Track stats">
             <h2>Track stats</h2>

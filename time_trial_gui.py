@@ -52,7 +52,7 @@ ACHIEVEMENT_ICON_TYPES = {
     ".jfif": "image/jpeg",
 }
 APP_NAME = "CTR Nitro Fueled - Personal Dashboard"
-APP_VERSION = "CTR - v1.5.3"
+APP_VERSION = "CTR - v1.5.4"
 APP_VERSION_TAG = APP_VERSION.rsplit(" ", 1)[-1]
 GITHUB_REPO = "Nebiros96/CTRNF"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
@@ -1139,6 +1139,12 @@ class DashboardState:
         ]
         official = [track for track in catalog if not core.is_mod_track(track)]
         devs_beaten = sum(track.get("dev_time_surpass", 0) for track in official)
+        bonuses = None
+        track_level = None
+        if rally_mode:
+            levels = craft.state(craft_inventory_path())["levels"]
+            track_level = levels.get(selected_track, 0) if selected_track else None
+            bonuses = core.rally_selection_bonuses(selected_track, selected["skin"], results, core.load_rally_catalog(), levels)
         return {
             "tracks": tracks,
             "skins": skins,
@@ -1158,6 +1164,8 @@ class DashboardState:
                 "tracks": len(catalog) if rally_mode else len(official),
             },
             "mode": "rally_ring" if rally_mode else "time_trial",
+            "selection_bonuses": bonuses,
+            "track_level": track_level,
             "balance": core.wallet_balance(),
             "indicators": (rally_track_indicators if rally_mode else track_indicators)(
                 [row for row in results if (row.get("track") or "").strip() == selected_track]
@@ -1330,7 +1338,7 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "CTRTimeTrialDashboard/1.5.3"
+    server_version = "CTRTimeTrialDashboard/1.5.4"
 
     def log_message(self, format: str, *args) -> None:
         return

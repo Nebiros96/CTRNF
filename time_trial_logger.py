@@ -430,7 +430,10 @@ def parse_laps(raw: str) -> int:
     value = raw.strip()
     if not re.fullmatch(r"\d+", value):
         raise ValueError("enter the lap count as a whole number")
-    return int(value)
+    laps = int(value)
+    if laps > 50:
+        raise ValueError("the maximum is 50 laps")
+    return laps
 
 
 def scaled_score(score: int, bonus_milli: int) -> int:
@@ -1468,6 +1471,49 @@ def _store_milli_for_skin(
         elif complete_count >= 2:
             total += int(completion["both_complete_bonus_milli"])
     return total
+
+
+def rally_selection_bonuses(track: str, skin: str, rows: list[dict], catalog: dict, levels: dict) -> dict:
+    """Return the selected track's and character's contributions in thousandths."""
+    import craft
+    character_id = _character_id(skin, catalog)
+    track_id = str((catalog.get('tracks', {}).get(track, {}).get('track_id') or '')).strip()
+    level = max(0, min(9, levels.get(track, 0))) if track else 0
+    track_milli = craft.RALLY_BONUS_MILLI[level]
+    character_milli = 0
+    if character_id:
+        stats = _stats_from_rows(rows, catalog)
+        _apply_time_trials(stats, catalog)
+        points = stats['points_by'].get(character_id, 0)
+        game = (catalog.get('characters', {}).get(character_id, {}).get('game_base') or '').strip().casefold()
+        workshop = _workshop_skin_bonuses(catalog)
+        character_milli = sum(step['bonus_milli'] + workshop.get((game, step['skin_type'].casefold()), 0)
+                              for step in catalog['ladders'].get(character_id, []) if step['threshold'] <= points)
+    with _store_lock:
+        owned = _purchased_ids(_read_wallet())
+    for item in _load_store_items():
+        if item['id'] not in owned:
+            continue
+        condition = item['condition']
+        bonus = item['bonus_condition_milli'] if _condition_matches_race(condition, character_id, track_id) else 0
+        kind = condition['type']
+        for override in item['conditional_overrides']:
+            if _condition_matches_race(override['condition'], character_id, track_id):
+                bonus = int(override['bonus_milli'])
+                kind = override['condition']['type']
+                break
+        if kind == 'track':
+            track_milli += bonus
+        elif kind == 'characters':
+            character_milli += bonus
+        for extra in item['additional_conditions']:
+            condition = extra['condition']
+            if _condition_matches_race(condition, character_id, track_id):
+                if condition['type'] == 'track':
+                    track_milli += int(extra['bonus_milli'])
+                elif condition['type'] == 'characters':
+                    character_milli += int(extra['bonus_milli'])
+    return {'track': track_milli, 'character': character_milli}
 
 
 def _store_global_milli(album_counts: dict[str, int] | None = None, catalog: dict | None = None) -> int:

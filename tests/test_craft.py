@@ -15,6 +15,34 @@ TRACK = 'octane/t111_crash_cove/t111_crash_cove'
 
 
 class CraftTests(unittest.TestCase):
+    def test_lap_limit_accepts_50_and_rejects_values_above_it(self):
+        self.assertEqual(core.parse_laps('50'), 50)
+        self.assertEqual(core.parse_laps('0'), 0)
+        with self.assertRaisesRegex(ValueError, 'maximum is 50'):
+            core.parse_laps('51')
+
+    def test_selection_bonuses_separate_track_and_character_upgrades(self):
+        catalog = {'skin_by_name': {'skin': {'character_id': '1'}},
+                   'tracks': {TRACK: {'track_id': '7'}},
+                   'characters': {'1': {'game_base': 'CTR'}},
+                   'ladders': {'1': [{'threshold': 0, 'bonus_milli': 2, 'skin_type': 'Basic'},
+                                     {'threshold': 100, 'bonus_milli': 5, 'skin_type': 'Exotic'}]}}
+        def item(condition, bonus, **extra):
+            return {'id': extra.get('id', 'x'), 'condition': condition, 'bonus_condition_milli': bonus,
+                    'conditional_overrides': extra.get('overrides', []), 'additional_conditions': extra.get('additional', [])}
+        items = [item({'type': 'track', 'track_id': '7'}, 5, id='track'),
+                 item({'type': 'characters', 'character_ids': ['1']}, 1, id='character',
+                      overrides=[{'condition': {'type': 'characters', 'character_ids': ['1']}, 'bonus_milli': 3}],
+                      additional=[{'condition': {'type': 'track', 'track_id': '7'}, 'bonus_milli': 2}]),
+                 item({'type': 'track', 'track_id': '7'}, 99, id='unowned')]
+        wallet = [{'kind': 'buy', 'item_id': 'track'}, {'kind': 'buy', 'item_id': 'character'}]
+        with patch.object(core, '_stats_from_rows', return_value={'points_by': {'1': 50}}), \
+             patch.object(core, '_apply_time_trials'), patch.object(core, '_workshop_skin_bonuses', return_value={('ctr', 'basic'): 1}), \
+             patch.object(core, '_read_wallet', return_value=wallet), patch.object(core, '_load_store_items', return_value=items):
+            self.assertEqual(core.rally_selection_bonuses(TRACK, 'skin', [], catalog, {TRACK: 2}),
+                             {'track': 37, 'character': 6})
+            self.assertEqual(core.rally_selection_bonuses('', '', [], catalog, {}), {'track': 0, 'character': 0})
+
     def test_nine_levels_round_previous_cost_and_preserve_existing_unlock(self):
         _, rules = craft.catalog()
         official = [track for track in rules['tracks'] if track['unlock']]
