@@ -113,8 +113,8 @@ def award(path, raw_track, mode, race_key, *, laps=0, tier="neither", quantity_m
             else:
                 cat = next(x for x in rr['lap_categories'] if laps >= x['minimum_laps'] and (x['maximum_laps'] is None or laps <= x['maximum_laps']))
                 count = rules['lootbox_model']['box_count']['ring_rally'][cat['category']]
-            if count:
-                capped = min(laps, rr['maximum_laps']); ratio = (capped - 5) / (rr['maximum_laps'] - 5)
+            if rr['enabled'] and (count or extra_boxes):
+                capped = max(rr['minimum_laps'], min(laps, rr['maximum_laps'])); ratio = (capped - 5) / (rr['maximum_laps'] - 5)
                 weights = next(x['probabilities'] for x in rr['selection_probabilities_by_lap'] if x['laps'] == capped)
                 quantities = {d['crate_id']: (d['ring_rally']['at_minimum_laps']['min_quantity'], math.floor(d['ring_rally']['at_minimum_laps']['max_quantity'] + (d['ring_rally']['at_maximum_laps']['max_quantity'] - d['ring_rally']['at_minimum_laps']['max_quantity']) * ratio + 1e-9)) for d in drops}
         else:
@@ -122,7 +122,7 @@ def award(path, raw_track, mode, race_key, *, laps=0, tier="neither", quantity_m
             count = 1
             weights = {d['crate_id']: d['time_trial']['tiers'][tier]['selection_probability'] for d in drops}
             quantities = {d['crate_id']: (d['time_trial']['tiers'][tier]['min_quantity'], d['time_trial']['tiers'][tier]['max_quantity']) for d in drops}
-        if count:
+        if mode != 'rally_ring' or rr['enabled']:
             count += extra_boxes
         if state(path)['levels'].get(raw_track, 0) >= MAX_LEVEL and track.get('unlock'):
             count *= 2

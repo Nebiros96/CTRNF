@@ -1369,7 +1369,7 @@ def _store_help_lines(item: dict) -> list[str]:
     for mode, label in (("time_trial", "Time Trial"), ("ring_rally", "Ring Rally")):
         bonus = item["bonus_lootboxes"].get(mode, 0)
         if bonus:
-            lines.append(f"+{bonus} lootbox per {label} race" + (" (minimum 5 laps)" if mode == "ring_rally" else ""))
+            lines.append(f"+{bonus} lootbox per {label} race")
     for override in item["conditional_overrides"]:
         lines.append(f"+{override['bonus_milli'] / 1000:.3f} if {override['condition']['label']}")
     completion = item["album_completion_bonus"]

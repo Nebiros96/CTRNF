@@ -15,6 +15,19 @@ TRACK = 'octane/t111_crash_cove/t111_crash_cove'
 
 
 class CraftTests(unittest.TestCase):
+    def test_increased_lootbox_ranges_and_weekend_multiplier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'crates.csv'
+            with patch.object(craft.random, 'choices', return_value=['basic']), \
+                 patch.object(craft.random, 'randint', side_effect=lambda low, high: high):
+                for tier, maximum in (('neither', 6), ('velo_only', 9), ('dev_beaten', 12)):
+                    rewards = craft.award(path, TRACK, 'time_trial', f'tt-{tier}', tier=tier, quantity_multiplier=2)
+                    self.assertEqual([item['quantity'] for item in rewards], [maximum * 2])
+                for laps, maximum in ((5, 6), (8, 9), (10, 12)):
+                    rewards = craft.award(path, TRACK, 'rally_ring', f'rr-{laps}', laps=laps, quantity_multiplier=2)
+                    self.assertTrue(rewards)
+                    self.assertTrue(all(item['quantity'] == maximum * 2 for item in rewards))
+
     def test_lap_limit_accepts_50_and_rejects_values_above_it(self):
         self.assertEqual(core.parse_laps('50'), 50)
         self.assertEqual(core.parse_laps('0'), 0)
@@ -219,7 +232,7 @@ class CraftTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'crates.csv'
             with patch.object(craft.random, 'choices', return_value=['basic']), patch.object(craft.random, 'randint', return_value=3):
-                self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'below', laps=4, extra_boxes=1), [])
+                self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', 'below', laps=4, extra_boxes=1)), 1)
                 for mode, laps, expected in (('time_trial', 0, 2), ('rally_ring', 5, 2), ('rally_ring', 9, 4)):
                     rewards = craft.award(path, TRACK, mode, f'{mode}:{laps}', laps=laps, extra_boxes=1, quantity_multiplier=2)
                     self.assertEqual(len(rewards), expected)
@@ -229,6 +242,18 @@ class CraftTests(unittest.TestCase):
                 craft.write(path, rows)
                 self.assertEqual(len(craft.award(path, TRACK, 'time_trial', 'max-tt', extra_boxes=1)), 4)
                 self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', 'max-rr', laps=9, extra_boxes=1)), 8)
+
+    def test_purchased_rally_expansion_applies_to_every_new_race(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'crates.csv'
+            wallet = [{'kind': 'buy', 'item_id': 'lootbox_expansion_1'}]
+            with patch.object(core, '_read_wallet', return_value=wallet), \
+                 patch.object(craft.random, 'choices', return_value=['basic']), \
+                 patch.object(craft.random, 'randint', return_value=1):
+                for race, laps, expected in (('race1', 4, 1), ('race2', 5, 2), ('race3', 7, 3), ('race4', 9, 4)):
+                    extra = core.purchased_lootbox_bonus('rally_ring')
+                    self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', race, laps=laps, extra_boxes=extra)), expected)
+                self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'race4', laps=9, extra_boxes=1), [])
 
     def test_all_recipes_and_atomic_exchange(self):
         crates, rules = craft.catalog()
