@@ -125,7 +125,7 @@ def award(path, raw_track, mode, race_key, *, laps=0, tier="neither", quantity_m
         if mode != 'rally_ring' or rr['enabled']:
             count += extra_boxes
         if state(path)['levels'].get(raw_track, 0) >= MAX_LEVEL and track.get('unlock'):
-            count *= 2
+            quantity_multiplier *= 2
         result = []
         if count:
             weights = dict(weights)

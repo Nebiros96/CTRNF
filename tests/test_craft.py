@@ -81,14 +81,22 @@ class CraftTests(unittest.TestCase):
                 craft.unlock(path, 1)
             self.assertEqual(craft.read(path), before)
 
-    def test_platinum_doubles_independent_lootboxes_in_both_modes(self):
+    def test_platinum_doubles_quantities_on_that_track_without_stacking(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'crates.csv'
-            craft.write(path, [{'kind': 'unlock', 'crate_id': '', 'amount': 0, 'track': TRACK, 'race_key': ''} for _ in range(9)])
-            self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', 'rr:1', laps=9)), 6)
-            self.assertEqual(len(craft.award(path, TRACK, 'time_trial', 'tt:1')), 2)
-            self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'rr:1', laps=9), [])
-            self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'rr:2', laps=4), [])
+            _, rules = craft.catalog()
+            other = next(track['track'] for track in rules['tracks'] if track['unlock'] and track['track'] != TRACK)
+            craft.write(path, [{'kind': 'unlock', 'crate_id': '', 'amount': 0, 'track': track, 'race_key': ''}
+                               for track in (TRACK, other) for _ in range(9)])
+            with patch.object(craft.random, 'choices', return_value=['basic']), patch.object(craft.random, 'randint', return_value=3):
+                rally = craft.award(path, TRACK, 'rally_ring', 'rr:1', laps=9, extra_boxes=1)
+                self.assertEqual([item['quantity'] for item in rally], [6] * 4)
+                trial = craft.award(path, TRACK, 'time_trial', 'tt:1', extra_boxes=1, quantity_multiplier=2)
+                self.assertEqual([item['quantity'] for item in trial], [12] * 2)
+                self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'rr:1', laps=9), [])
+                self.assertEqual(craft.award(path, TRACK, 'rally_ring', 'rr:2', laps=4), [])
+                unupgraded = next(track['track'] for track in rules['tracks'] if track['unlock'] and track['track'] not in (TRACK, other))
+                self.assertEqual(craft.award(path, unupgraded, 'time_trial', 'tt:2')[0]['quantity'], 3)
 
     def test_skin_bonuses_accumulate_across_tracks_and_only_apply_to_unlocked_skins(self):
         catalog = core.load_rally_catalog()
@@ -171,9 +179,27 @@ class CraftTests(unittest.TestCase):
 
         tt = {drop['crate_id']: drop['time_trial']['tiers']['neither']['selection_probability']
               for drop in rules['tracks'][0]['crate_drops']}
-        for crate_id, previous in {'aku_aku': 0.0537, 'life': 0.06, 'slot': 0.0387, 'time': 0.0387}.items():
+        for crate_id, previous in {'aku_aku': 0.0537, 'life': 0.06, 'time': 0.0387}.items():
             self.assertGreater(tt[crate_id], previous)
+        self.assertLess(tt['slot'], 0.0518)
         self.assertLess(tt['infinity'], 0.06)
+
+    def test_rare_ring_rally_quantities_remain_valid(self):
+        _, rules = craft.catalog()
+        rare = {'slot', 'locked', 'freeze', 'outline', 'infinity'}
+        for track in rules['tracks']:
+            if not track['race_rewards']['ring_rally']['enabled']:
+                continue
+            for drop in track['crate_drops']:
+                if drop['crate_id'] not in rare:
+                    continue
+                low = drop['ring_rally']['at_minimum_laps']
+                high = drop['ring_rally']['at_maximum_laps']
+                with self.subTest(track=track['name'], crate=drop['crate_id']):
+                    self.assertEqual(low, {'min_quantity': 3, 'max_quantity': 3})
+                    self.assertEqual(high['min_quantity'], 3)
+                    self.assertGreaterEqual(high['max_quantity'], high['min_quantity'])
+                    self.assertLessEqual(high['max_quantity'], 9 if drop['crate_id'] == 'infinity' else 4)
 
     def test_rewards_are_saved_once_and_below_five_laps_give_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -240,8 +266,8 @@ class CraftTests(unittest.TestCase):
                 rows = craft.read(path)
                 rows.extend({'kind': 'unlock', 'crate_id': '', 'amount': 0, 'track': TRACK, 'race_key': ''} for _ in range(9))
                 craft.write(path, rows)
-                self.assertEqual(len(craft.award(path, TRACK, 'time_trial', 'max-tt', extra_boxes=1)), 4)
-                self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', 'max-rr', laps=9, extra_boxes=1)), 8)
+                self.assertEqual(len(craft.award(path, TRACK, 'time_trial', 'max-tt', extra_boxes=1)), 2)
+                self.assertEqual(len(craft.award(path, TRACK, 'rally_ring', 'max-rr', laps=9, extra_boxes=1)), 4)
 
     def test_purchased_rally_expansion_applies_to_every_new_race(self):
         with tempfile.TemporaryDirectory() as directory:

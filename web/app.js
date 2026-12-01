@@ -2223,6 +2223,7 @@ function setView(name) {
   $("view-trophies").hidden = name !== "trophies";
   $("view-store").hidden = name !== "store";
   $("view-craft").hidden = name !== "craft";
+  closeWorkshopMenu();
   pendingStoreBuy = "";
   clearCraftUnlockConfirmation();
   currentMode = name === "profile" ? "profile" : name === "rally" ? "rally_ring" : name === "progress" ? "rally_progress" : name === "trophies" ? "rally_trophies" : name === "store" ? "store" : "time_trial";
@@ -2248,25 +2249,55 @@ let craftPage = "tracks";
 let craftTarget = "basic";
 let pendingCraftUnlock = "";
 let craftLevelFilter = -1;
+let craftGameFilter = "";
 const craftFilter = document.createElement("div");
 craftFilter.className = "craft-level-filter";
 craftFilter.innerHTML = '<div class="craft-level-filter-heading"><label for="craft-level-range">Track level <strong id="craft-level-value">All levels</strong></label><span id="craft-level-count" aria-live="polite"></span></div><input id="craft-level-range" type="range" min="-1" max="9" step="1" value="-1" aria-label="Filter tracks by level"><div class="craft-level-filter-scale" aria-hidden="true"><span>All</span><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></div><p class="craft-filter-empty" hidden>No tracks at this level.</p>';
 const craftToolbar = document.createElement("div");
 craftToolbar.className = "craft-toolbar";
-const craftNav = document.querySelector(".craft-nav");
-craftNav.before(craftToolbar);
-craftToolbar.append(craftNav, craftFilter);
+$("craft-exchange").before(craftToolbar);
+craftToolbar.append(craftFilter);
+const craftGames = document.createElement("nav");
+craftGames.className = "craft-games";
+craftGames.setAttribute("aria-label", "Filter tracks by game");
+craftToolbar.prepend(craftGames);
+function renderCraftGames(tracks) {
+  const games = [...new Set(tracks.map(track => track.game))];
+  if (craftGameFilter && !games.includes(craftGameFilter)) craftGameFilter = "";
+  craftGames.replaceChildren();
+  for (const game of ["", ...games]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "craft-game-button";
+    button.textContent = game || "All games";
+    button.classList.toggle("active", game === craftGameFilter);
+    button.setAttribute("aria-pressed", String(game === craftGameFilter));
+    button.addEventListener("click", () => {
+      clearCraftUnlockConfirmation();
+      craftGameFilter = game;
+      craftGames.querySelectorAll("button").forEach(item => {
+        const active = item === button;
+        item.classList.toggle("active", active);
+        item.setAttribute("aria-pressed", String(active));
+      });
+      applyCraftLevelFilter();
+    });
+    craftGames.append(button);
+  }
+}
 function applyCraftLevelFilter() {
-  let count = 0;
+  let count = 0, gameCount = 0;
   const cards = $("craft-grid").querySelectorAll(".craft-card");
   cards.forEach(card => {
-    const visible = craftLevelFilter < 0 || Number(card.dataset.level) === craftLevelFilter;
+    const matchesGame = !craftGameFilter || card.dataset.game === craftGameFilter;
+    if (matchesGame) gameCount++;
+    const visible = matchesGame && (craftLevelFilter < 0 || Number(card.dataset.level) === craftLevelFilter);
     card.hidden = !visible;
     if (visible) count++;
   });
   $("craft-level-value").textContent = craftLevelFilter < 0 ? "All levels" : `Level ${craftLevelFilter}`;
   $("craft-level-range").setAttribute("aria-valuetext", craftLevelFilter < 0 ? "All levels" : `Level ${craftLevelFilter}`);
-  $("craft-level-count").textContent = `${count} / ${cards.length} tracks`;
+  $("craft-level-count").textContent = `${count} / ${gameCount} tracks`;
   craftFilter.querySelector(".craft-filter-empty").hidden = count > 0;
 }
 $("craft-level-range").addEventListener("input", event => {
@@ -2287,15 +2318,20 @@ function setCraftPage(page) {
   craftPage = page;
   $("craft-grid").hidden = page !== "tracks";
   craftFilter.hidden = page !== "tracks";
+  craftGames.hidden = page !== "tracks";
   $("craft-exchange").hidden = page !== "exchange";
 
   document.querySelectorAll("[data-craft-page]").forEach((button) => {
     const active = button.dataset.craftPage === page;
     button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   });
 }
-document.querySelectorAll("[data-craft-page]").forEach((button) => button.addEventListener("click", () => setCraftPage(button.dataset.craftPage)));
+document.querySelectorAll("[data-craft-page]").forEach((button) => button.addEventListener("click", () => {
+  setCraftPage(button.dataset.craftPage);
+  closeWorkshopMenu();
+}));
 
 async function craftAction(action, data) {
   const response = await fetch(`/api/craft/${action}`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
@@ -2503,11 +2539,14 @@ async function loadCraft() {
       const empty = document.createElement("p"); empty.className = "craft-inventory-empty"; empty.textContent = "No crates yet."; inventory.append(empty);
     }
     renderCraftExchange(data);
-    for (const track of data.tracks.filter((item) => item.race_rewards.ring_rally.enabled && item.unlock)) {
+    const tracks = data.tracks.filter((item) => item.race_rewards.ring_rally.enabled && item.unlock);
+    renderCraftGames(tracks);
+    for (const track of tracks) {
       const current = data.levels[track.track] || 0, maxed = current >= 9;
       const relic = [...workshopRelics].reverse().find(item => current >= item.level);
       const card = document.createElement("article"); card.className = "craft-card";
       card.dataset.level = String(current);
+      card.dataset.game = track.game;
       if (relic) card.classList.add(`relic-${relic.name.toLowerCase()}`);
       const front = document.createElement("div"); front.className = "craft-card-face craft-card-front";
       const back = document.createElement("div"); back.className = "craft-card-face craft-card-back"; back.inert = true;
@@ -2566,18 +2605,27 @@ async function loadCraft() {
       const backContent = document.createElement("div"); backContent.className = "craft-back-content";
       const backTitle = document.createElement("h3"); backTitle.textContent = track.name;
       const currentLevel = document.createElement("p"); currentLevel.className = "craft-current-level"; currentLevel.textContent = `Current level: ${current}${relic ? ` · ${relic.name} relic` : ""}`;
-      const details = document.createElement("div"); details.className = "avatar-bonuses";
-      const shownLevel = maxed ? current : current + 1;
-      const detailsTitle = document.createElement("div"); detailsTitle.className = "avatar-bonuses-title"; detailsTitle.textContent = maxed ? "Active bonuses" : `Level ${shownLevel} bonuses`;
-      details.append(detailsTitle);
-      const addBonus = text => { const bonus = document.createElement("p"); bonus.textContent = text; details.append(bonus); };
-      addBonus(`+${workshopRallyBonus[shownLevel].toFixed(3)} Ring Rally multiplier on this track`);
-      if (shownLevel >= 4) {
-        const rarities = ["Legendary", ...(shownLevel >= 5 ? ["Exotic"] : []), ...(shownLevel >= 6 ? ["Basic"] : [])];
-        addBonus(`+0.001 per unlocked ${rarities.join(", ")} skin of ${track.game} characters`);
-      }
-      if (shownLevel >= 7) addBonus(`×${[1.5, 1.75, 2][shownLevel - 7]} base Wumpacoins on this track`);
-      if (shownLevel >= 9) addBonus("×2 lootboxes on this track");
+      const details = document.createElement("div"); details.className = "craft-bonus-comparison";
+      const bonusSection = (levelNumber, label, upcoming = false) => {
+        const section = document.createElement("section");
+        section.className = `craft-bonus-section${upcoming ? " is-upcoming" : ""}`;
+        const heading = document.createElement("h4"); heading.textContent = label; section.append(heading);
+        const addBonus = text => { const bonus = document.createElement("p"); bonus.textContent = text; section.append(bonus); };
+        if (levelNumber === 0) {
+          addBonus("No active bonuses yet.");
+        } else {
+          addBonus(`+${workshopRallyBonus[levelNumber].toFixed(3)} Ring Rally multiplier on this track`);
+          if (levelNumber >= 4) {
+            const rarities = ["Legendary", ...(levelNumber >= 5 ? ["Exotic"] : []), ...(levelNumber >= 6 ? ["Basic"] : [])];
+            addBonus(`+0.001 per unlocked ${rarities.join(", ")} skin of ${track.game} characters`);
+          }
+          if (levelNumber >= 7) addBonus(`×${[1.5, 1.75, 2][levelNumber - 7]} base Wumpacoins on this track`);
+          if (levelNumber >= 9) addBonus("×2 crate quantity per lootbox on this track");
+        }
+        return section;
+      };
+      details.append(bonusSection(current, `Active · Level ${current}`));
+      if (!maxed) details.append(bonusSection(current + 1, `Next · Level ${current + 1}`, true));
       const backButton = document.createElement("button"); backButton.type = "button"; backButton.className = "store-flip-button craft-flip-button"; backButton.textContent = "Back to track ↩";
       const setFlipped = (flipped) => {
         clearCraftUnlockConfirmation();
@@ -2600,7 +2648,7 @@ async function loadCraft() {
         const summary = document.createElement("div"); summary.className = "craft-max-summary";
         const heading = document.createElement("div"); heading.className = "craft-max-summary-title"; heading.textContent = "Active bonuses";
         summary.append(heading);
-        for (const [value, label] of [["+0.10", "Ring Rally multiplier"], ["×2", "Base Wumpacoins"], ["×2", "Lootboxes"], ["+0.001", `${track.game} unlocked Basic, Exotic & Legendary skins`]]) {
+        for (const [value, label] of [["+0.10", "Ring Rally multiplier"], ["×2", "Base Wumpacoins"], ["×2", "Crate quantity per lootbox"], ["+0.001", `${track.game} unlocked Basic, Exotic & Legendary skins`]]) {
           const row = document.createElement("div"); row.className = "craft-max-summary-row";
           const amount = document.createElement("strong"); amount.textContent = value;
           const description = document.createElement("span"); description.textContent = label;
@@ -2893,13 +2941,28 @@ async function checkAssets() {
 }
 
 for (const button of document.querySelectorAll(".nav-btn")) {
-  button.addEventListener("click", () => setView(button.dataset.view));
+  button.addEventListener("click", () => {
+    if (button.dataset.view !== "craft") { setView(button.dataset.view); return; }
+    const opening = $("workshop-subnav").hidden;
+    if ($("view-craft").hidden) {
+      setCraftPage("tracks");
+      setView("craft");
+    }
+    closeProfileMenu();
+    $("workshop-subnav").hidden = !opening;
+    button.setAttribute("aria-expanded", String(opening));
+  });
+}
+function closeWorkshopMenu() {
+  $("workshop-subnav").hidden = true;
+  document.querySelector('.nav-btn[data-view="craft"]').setAttribute("aria-expanded", "false");
 }
 function closeProfileMenu() {
   $("profile-menu-panel").hidden = true;
   $("header-profile").setAttribute("aria-expanded", "false");
 }
 $("header-profile").addEventListener("click", () => {
+  closeWorkshopMenu();
   const opening = $("profile-menu-panel").hidden;
   $("profile-menu-panel").hidden = !opening;
   $("header-profile").setAttribute("aria-expanded", String(opening));
@@ -2907,8 +2970,13 @@ $("header-profile").addEventListener("click", () => {
 $("profile-menu-profile").addEventListener("click", () => setView("profile"));
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".profile-menu")) closeProfileMenu();
+  if (!event.target.closest(".workshop-menu")) closeWorkshopMenu();
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("workshop-subnav").hidden) {
+    closeWorkshopMenu();
+    document.querySelector('.nav-btn[data-view="craft"]').focus();
+  }
   if (event.key === "Escape" && !$("profile-menu-panel").hidden) {
     closeProfileMenu();
     $("header-profile").focus();

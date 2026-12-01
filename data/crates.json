@@ -20,14 +20,14 @@
       "id": "bounce",
       "name": "Bounce Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/7/75/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Bounce_Crate.png/revision/latest?cb=20170609000309",
-      "rarity": 80,
+      "rarity": 85,
       "is_wildcard": false
     },
     {
       "id": "life",
       "name": "Life Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/a/a2/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Life_Crate.png/revision/latest?cb=20170609000940",
-      "rarity": 65,
+      "rarity": 70,
       "is_wildcard": false
     },
     {
@@ -104,28 +104,28 @@
       "id": "outline",
       "name": "Outline Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/6/6f/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Outline_Crate.png/revision/latest?cb=20170609000936",
-      "rarity": 5,
+      "rarity": 4,
       "is_wildcard": false
     },
     {
       "id": "locked",
       "name": "Locked Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/9/9e/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Locked_Crate.png/revision/latest?cb=20170609000938",
-      "rarity": 33,
+      "rarity": 25,
       "is_wildcard": false
     },
     {
       "id": "slot",
       "name": "Slot Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/a/a8/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Slot_Crate.png/revision/latest?cb=20170609000918",
-      "rarity": 40,
+      "rarity": 30,
       "is_wildcard": false
     },
     {
       "id": "freeze",
       "name": "Freeze Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/e/ed/Crash_Bandicoot_Purple_Ripto%27s_Rampage_Freeze_Crate.png/revision/latest?cb=20170609000313",
-      "rarity": 8,
+      "rarity": 6,
       "is_wildcard": false
     },
     {
@@ -139,7 +139,7 @@
       "id": "infinity",
       "name": "Infinity Crate",
       "image_url": "https://static.wikia.nocookie.net/crashban/images/2/24/Fusion_infinity_crate.png/revision/latest?cb=20250512143018",
-      "rarity": 15,
+      "rarity": 12,
       "is_wildcard": false
     }
   ]
