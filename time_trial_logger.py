@@ -52,14 +52,15 @@ WUMPACOIN_ICON = "/wumpacoin.webp"
 ACHIEVEMENT_ICON_DIR = PROJECT_ROOT / "utils" / "achievements"
 _ACHIEVEMENT_ICON_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".jfif")
 CATALOG_IMAGE_DIR = PROJECT_ROOT / "web" / "catalog"
+SKIN_IMAGE_DIR = PROJECT_ROOT / "utils" / "skins"
 _CATALOG_IMAGE_EXTENSIONS = (".webp", ".png", ".jpg", ".jpeg", ".gif", ".avif")
 _CATALOG_IMAGE_FIELDS = ("url", "url_mask", "url_character", "dev_url", "token_url")
 MASK_CLUBS = ("Aku Aku", "Uka Uka", "Velo", "Sparx")
-BASE_SKIN_TYPES = frozenset({"basic", "exotic", "legendary", "beenox"})
-# Stacked in skin order. Basic 500,000, then Exotic 2,000,000, Legendary 5,000,000, Beenox 10,000,000, Ultra 20,000,000.
-UNLOCK_COST = {"basic": 500_000, "exotic": 2_000_000, "legendary": 5_000_000, "beenox": 10_000_000, "ultra": 20_000_000}
+BASE_SKIN_TYPES = frozenset({"basic", "exotic", "legendary", "beenox", "grand prix"})
+# Costs stack in skin order. Grand Prix skins use a 10,000,000 point step.
+UNLOCK_COST = {"basic": 500_000, "exotic": 2_000_000, "legendary": 5_000_000, "beenox": 10_000_000, "ultra": 20_000_000, "grand prix": 10_000_000}
 # Added to the global multiplier. 1 milli = 0.001, so the next score is ×1.001.
-BONUS_MILLI = {"basic": 1, "exotic": 2, "legendary": 3, "beenox": 5, "ultra": 10}
+BONUS_MILLI = {"basic": 1, "exotic": 2, "legendary": 3, "beenox": 5, "ultra": 10, "grand prix": 10}
 TOKEN_BONUS_MILLI = 200
 TOKEN_UNLOCK_PROBABILITIES = (1.0, 0.5, 0.3, 0.2, 0.1)
 TOKEN_UNLOCK_PROBABILITY_AFTER_FIFTH = 0.05
@@ -89,31 +90,40 @@ CHARACTER_PATTERNS = (
     re.compile(r"Loading hero\s+\S+\s+\[([^\]]+)\]\s+in\s+pool\S+\s+forPlayID:0\b", re.IGNORECASE),
     re.compile(r"changeHeroAndOutfit\s+\[0\]\s+\[[^\]]*\]\s+\[([^\]]+)\]", re.IGNORECASE),
 )
-TIME_RE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,2}))?\s*$")
+TIME_RE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2})[.,](\d{1,3})\s*$")
 
 
-def parse_time(raw: str) -> float:
-    """Convert M:SS:CC, M:SS.CC, or SS.CC into seconds."""
+def parse_time_millis(raw: str) -> int:
+    """Parse game times with 1–3 fractional digits into integer milliseconds."""
     value = raw.strip()
     parts = value.split(":")
     if len(parts) == 3:
-        minutes_s, seconds_s, centiseconds_s = parts
-        if not (minutes_s.isdigit() and seconds_s.isdigit() and centiseconds_s.isdigit()):
-            raise ValueError("use M:SS:CC, M:SS.CC, or SS.CC")
-        minutes, seconds, centiseconds = map(int, (minutes_s, seconds_s, centiseconds_s))
+        minutes_s, seconds_s, fraction_s = parts
+        if not (minutes_s.isdigit() and seconds_s.isdigit() and fraction_s.isdigit() and len(fraction_s) in {2, 3}):
+            raise ValueError("use M:SS:CC, M:SS:CCC, M:SS.CCC, or SS.CCC")
+        minutes, seconds = int(minutes_s), int(seconds_s)
     else:
         match = TIME_RE.fullmatch(value)
         if not match:
-            raise ValueError("use M:SS:CC, M:SS.CC, or SS.CC")
+            raise ValueError("use M:SS:CC, M:SS:CCC, M:SS.CCC, or SS.CCC")
         minutes_s, seconds_s, fraction_s = match.groups()
         minutes = int(minutes_s or 0)
         seconds = int(seconds_s)
-        if fraction_s is None:
-            raise ValueError("missing the hundredths (for example 1:20.99)")
-        centiseconds = int(fraction_s.ljust(2, "0"))
-    if seconds > 59 or centiseconds > 99:
-        raise ValueError("seconds must be 00–59 and hundredths 00–99")
-    return minutes * 60 + seconds + centiseconds / 100
+    if seconds > 59:
+        raise ValueError("seconds must be 00–59 and milliseconds 000–999")
+    milliseconds = int(fraction_s.ljust(3, "0"))
+    return minutes * 60_000 + seconds * 1_000 + milliseconds
+
+
+def parse_time(raw: str) -> float:
+    """Convert M:SS:CC, M:SS:CCC, M:SS.CCC, or SS.CCC into seconds."""
+    return parse_time_millis(raw) / 1000
+
+
+def format_time_millis(total: int) -> str:
+    minutes, rest = divmod(total, 60_000)
+    seconds, milliseconds = divmod(rest, 1_000)
+    return f"{minutes}:{seconds:02d}:{milliseconds:03d}"
 
 
 def extract_metadata(line: str, state: dict[str, str]) -> None:
@@ -171,7 +181,7 @@ def csv_delimiter(path: Path) -> str:
     return ";" if header.count(";") > header.count(",") else ","
 
 
-def ensure_pb_column(path: Path) -> dict[str, float]:
+def ensure_pb_column(path: Path) -> dict[str, int]:
     """Backfill historical per-track PB flags and return each track's best time."""
     if not path.exists() or path.stat().st_size == 0:
         return {}
@@ -183,7 +193,7 @@ def ensure_pb_column(path: Path) -> dict[str, float]:
     if not fieldnames or "track" not in fieldnames or "time_seconds" not in fieldnames:
         raise ValueError("El CSV de tiempos no tiene columnas track y time_seconds.")
 
-    best_by_track: dict[str, float] = {}
+    best_by_track: dict[str, int] = {}
     if "pb" not in fieldnames:
         flags: dict[int, str] = {}
         ordered = sorted(
@@ -193,7 +203,7 @@ def ensure_pb_column(path: Path) -> dict[str, float]:
         for index, row in ordered:
             track = (row.get("track") or "").strip()
             try:
-                seconds = float(row.get("time_seconds", ""))
+                milliseconds = _millis_from_seconds(float(row.get("time_seconds", "")))
             except (TypeError, ValueError):
                 flags[index] = "0"
                 continue
@@ -201,9 +211,9 @@ def ensure_pb_column(path: Path) -> dict[str, float]:
                 flags[index] = "0"
                 continue
             previous = best_by_track.get(track)
-            if previous is None or seconds < previous:
+            if previous is None or milliseconds < previous:
                 flags[index] = "1"
-                best_by_track[track] = seconds
+                best_by_track[track] = milliseconds
             else:
                 flags[index] = "0"
 
@@ -224,11 +234,11 @@ def ensure_pb_column(path: Path) -> dict[str, float]:
         for row in rows:
             track = (row.get("track") or "").strip()
             try:
-                seconds = float(row.get("time_seconds", ""))
+                milliseconds = _millis_from_seconds(float(row.get("time_seconds", "")))
             except (TypeError, ValueError):
                 continue
             if track and track.casefold() not in {"null", "none"}:
-                best_by_track[track] = min(seconds, best_by_track.get(track, seconds))
+                best_by_track[track] = min(milliseconds, best_by_track.get(track, milliseconds))
     return best_by_track
 
 
@@ -246,7 +256,7 @@ def ensure_delta_pb_column(path: Path) -> None:
     if "delta_pb" in fieldnames:
         return
 
-    previous_best: dict[str, float] = {}
+    previous_best: dict[str, int] = {}
     deltas: dict[int, str] = {}
     ordered = sorted(
         enumerate(rows),
@@ -255,7 +265,7 @@ def ensure_delta_pb_column(path: Path) -> None:
     for index, row in ordered:
         track = (row.get("track") or "").strip()
         try:
-            seconds = float(row.get("time_seconds", ""))
+            milliseconds = _millis_from_seconds(float(row.get("time_seconds", "")))
         except (TypeError, ValueError):
             deltas[index] = ""
             continue
@@ -263,9 +273,9 @@ def ensure_delta_pb_column(path: Path) -> None:
             deltas[index] = ""
             continue
         prior_pb = previous_best.get(track)
-        deltas[index] = f"{(seconds - prior_pb) if prior_pb is not None else 0.0:.2f}"
-        if prior_pb is None or seconds < prior_pb:
-            previous_best[track] = seconds
+        deltas[index] = f"{((milliseconds - prior_pb) / 1000) if prior_pb is not None else 0.0:.3f}"
+        if prior_pb is None or milliseconds < prior_pb:
+            previous_best[track] = milliseconds
 
     if "captured_at" in fieldnames:
         fieldnames.insert(fieldnames.index("captured_at"), "delta_pb")
@@ -350,7 +360,8 @@ def _ensure_time_trial_notes(path: Path) -> None:
 
 @_token_synchronized
 def save_record(track: str, skin: str, raw_time: str, csv_path: Path) -> dict[str, str]:
-    seconds = parse_time(raw_time)
+    total_millis = parse_time_millis(raw_time)
+    seconds = total_millis / 1000
     ensure_possible_time(track, seconds)
     best_by_track = ensure_pb_column(csv_path)
     ensure_delta_pb_column(csv_path)
@@ -377,10 +388,10 @@ def save_record(track: str, skin: str, raw_time: str, csv_path: Path) -> dict[st
         "track": track,
         "skin_id": skin_id,
         "skin": skin,
-        "time_raw": raw_time.strip(),
-        "time_seconds": f"{seconds:.2f}",
-        "pb": "1" if track and track.casefold() not in {"null", "none"} and (track not in best_by_track or seconds < best_by_track[track]) else "0",
-        "delta_pb": f"{seconds - prior_pb:.2f}" if prior_pb is not None else ("0.00" if track and track.casefold() not in {"null", "none"} else ""),
+        "time_raw": format_time_millis(total_millis),
+        "time_seconds": f"{seconds:.3f}",
+        "pb": "1" if track and track.casefold() not in {"null", "none"} and (track not in best_by_track or total_millis < best_by_track[track]) else "0",
+        "delta_pb": f"{(total_millis - prior_pb) / 1000:.3f}" if prior_pb is not None else ("0.000" if track and track.casefold() not in {"null", "none"} else ""),
         "notes": f"Token unlocked: {award['color']}" if award else "",
         "captured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
@@ -460,24 +471,22 @@ def _track_catalog_row(track: str) -> dict[str, str]:
     return {}
 
 
-def _csv_centis(raw: str) -> int | None:
+def _csv_millis(raw: str) -> int | None:
     text = (raw or "").strip().replace(" ", "").replace(",", ".")
     if not text:
         return None
     try:
-        return int((Decimal(text) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return int((Decimal(text) * 1_000).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     except Exception:
         return None
 
 
-def _centis_from_seconds(seconds: float) -> int:
-    return int((Decimal(str(seconds)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) * 100)
+def _millis_from_seconds(seconds: float) -> int:
+    return int((Decimal(str(seconds)) * 1_000).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def _clock_from_centis(total: int) -> str:
-    minutes, rest = divmod(total, 6_000)
-    seconds, frac = divmod(rest, 100)
-    return f"{minutes}:{seconds:02d}:{frac:02d}"
+def _clock_from_millis(total: int) -> str:
+    return format_time_millis(total)
 
 
 def _csv_int(raw: str) -> int | None:
@@ -490,11 +499,11 @@ def _csv_int(raw: str) -> int | None:
 def ensure_possible_time(track: str, seconds: float) -> None:
     """Reject a time at or below the track's published threshold."""
     row = _track_catalog_row(track)
-    limit = _csv_centis(row.get("time_threshold") or "")
-    if limit is None or _centis_from_seconds(seconds) > limit:
+    limit = _csv_millis(row.get("time_threshold") or "")
+    if limit is None or _millis_from_seconds(seconds) > limit:
         return
     name = (row.get("track_clean") or "").strip() or "this track"
-    raise ValueError(f"That time can't be saved. The limit for {name} is {_clock_from_centis(limit)}.")
+    raise ValueError(f"That time can't be saved. The limit for {name} is {_clock_from_millis(limit)}.")
 
 
 def ensure_possible_score(track: str, score: int) -> None:
@@ -557,7 +566,7 @@ def load_rally_catalog(
                     "skin": raw_name,
                     "skin_name": _display_skin_name(row.get("skin_name") or "", raw_name),
                     "skin_type": (row.get("skin_type") or "").strip(),
-                    "url": (row.get("url") or "").strip(),
+                    "url": skin_image_url(raw_name, row.get("url") or ""),
                     "character": (row.get("character") or "").strip(),
                     "character_id": character_id,
                     "cost": cost,
@@ -809,7 +818,23 @@ def catalog_image_url(url: str) -> str:
     return raw
 
 
+def skin_image_url(skin: str, fallback_url: str = "") -> str:
+    """Resolve named local JPGs for skins without a URL; otherwise use its URL."""
+    name = (skin or "").strip()
+    if name and name == Path(name).name:
+        for extension in (".png", ".jpg", ".jpeg"):
+            if (SKIN_IMAGE_DIR / f"{name}{extension}").is_file():
+                from urllib.parse import quote
+                return f"/skins/{quote(name + extension)}"
+    return catalog_image_url(fallback_url)
+
+
 def localize_image_fields(row: dict[str, str]) -> dict[str, str]:
+    # Named skin artwork may be stored locally when the catalog has no URL.
+    # Use it everywhere the CSV is consumed, including result cards and logs.
+    skin = (row.get("skin") or "").strip()
+    if skin:
+        row["url"] = skin_image_url(skin, row.get("url") or "")
     for field in _CATALOG_IMAGE_FIELDS:
         value = (row.get(field) or "").strip()
         if value:
@@ -980,6 +1005,20 @@ def _skin_counts(catalog: dict, points_by: dict[str, int], skin_type: str = "") 
     return unlocked, total
 
 
+def _skin_count_summary(catalog: dict, points_by: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """Count unlocked and total skins by type in one pass through the album."""
+    counts: dict[str, list[int]] = {"": [0, 0]}
+    for ladder in catalog["ladders"].values():
+        for step in ladder:
+            kind = step["skin_type"].casefold()
+            unlocked = step["threshold"] <= points_by.get(step["character_id"], 0)
+            for key in ("", kind):
+                value = counts.setdefault(key, [0, 0])
+                value[1] += 1
+                value[0] += int(unlocked)
+    return {key: (value[0], value[1]) for key, value in counts.items()}
+
+
 def _set_count(wanted: list[str], seen: set[str]) -> tuple[int, int]:
     return sum(1 for item in wanted if item in seen), len(wanted)
 
@@ -989,7 +1028,7 @@ def _tracks_with_time(catalog: dict, field: str) -> list[str]:
     for track, row in (catalog.get("tracks") or {}).items():
         if is_mod_track(row):
             continue
-        if _csv_centis(row.get(field) or "") is not None:
+        if _csv_millis(row.get(field) or "") is not None:
             found.append(track)
     return found
 
@@ -1004,13 +1043,13 @@ def _add_time_trial_row(stats: dict, row: dict[str, str], catalog: dict) -> None
         seconds = float((row.get("time_seconds") or "").strip().replace(",", "."))
     except (TypeError, ValueError):
         return
-    player = _centis_from_seconds(seconds)
+    player = _millis_from_seconds(seconds)
     profile = (catalog.get("tracks") or {}).get(track, {})
     if is_mod_track(profile):
         stats.setdefault("mod_tracks", set()).add(track)
         return
-    velo = _csv_centis(profile.get("velo_time") or "")
-    dev = _csv_centis(profile.get("dev_time") or "")
+    velo = _csv_millis(profile.get("velo_time") or "")
+    dev = _csv_millis(profile.get("dev_time") or "")
     if velo is not None and player < velo:
         stats.setdefault("velo_tracks", set()).add(track)
     if dev is not None and player < dev:
@@ -1023,7 +1062,9 @@ def _apply_time_trials(stats: dict, catalog: dict, rows: list[dict[str, str]] | 
         _add_time_trial_row(stats, row, catalog)
 
 
-def _measure_achievement(ach: dict, stats: dict, catalog: dict) -> tuple[int, int]:
+def _measure_achievement(
+    ach: dict, stats: dict, catalog: dict, skin_counts: dict[str, tuple[int, int]] | None = None
+) -> tuple[int, int]:
     kind = ach["kind"]
     if kind == "total_points":
         return stats["base_points" if ach.get("base_points_only") else "bonus_points"], ach["goal"]
@@ -1034,12 +1075,18 @@ def _measure_achievement(ach: dict, stats: dict, catalog: dict) -> tuple[int, in
     if kind == "races":
         return stats["races"], ach["goal"]
     if kind == "skin_count":
-        unlocked, _total = _skin_counts(catalog, stats["points_by"])
+        unlocked, _total = skin_counts[""] if skin_counts is not None else _skin_counts(catalog, stats["points_by"])
         return unlocked, ach["goal"]
     if kind == "skin_type":
+        if skin_counts is not None:
+            return skin_counts.get(ach["skin_type"].casefold(), (0, 0))
         return _skin_counts(catalog, stats["points_by"], ach["skin_type"])
     if kind == "all_skins":
-        counts = [_skin_counts(catalog, stats["points_by"], skin_type) for skin_type in BASE_SKIN_TYPES]
+        counts = (
+            [skin_counts.get(skin_type, (0, 0)) for skin_type in BASE_SKIN_TYPES]
+            if skin_counts is not None
+            else [_skin_counts(catalog, stats["points_by"], skin_type) for skin_type in BASE_SKIN_TYPES]
+        )
         return sum(unlocked for unlocked, _ in counts), sum(total for _, total in counts)
     if kind == "all_tracks":
         wanted = catalog["tracks_by_game"].get(ach["game"].casefold(), [])
@@ -1088,9 +1135,10 @@ def _achievement_state(
     multiplier = next((ach for ach in achievements if ach["kind"] == "multiplier"), None)
     platinum = next((ach for ach in achievements if ach["kind"] == "platinum"), None)
     state: dict[str, dict] = {}
+    skin_counts = _skin_count_summary(catalog, stats["points_by"])
     bonus = _milli_for_points(catalog, stats["points_by"], workshop_bonuses)
     for ach in regular:
-        current, target = _measure_achievement(ach, stats, catalog)
+        current, target = _measure_achievement(ach, stats, catalog, skin_counts)
         unlocked = target > 0 and current >= target
         state[ach["id"]] = {"current": current, "target": target, "unlocked": unlocked}
         if unlocked and ach["milli"] > 0:
@@ -2138,6 +2186,19 @@ def build_trophies(rows: list[dict[str, str]], catalog: dict | None = None) -> d
         "total": len(trophies),
         "multiplier": f"{total_milli / 1000:.3f}",
     }
+
+
+def build_trophy_summary(rows: list[dict[str, str]], catalog: dict | None = None) -> tuple[int, int]:
+    """Return current trophy counts without replaying every historical event."""
+    catalog = catalog or load_rally_catalog()
+    stats = _stats_from_rows(rows, catalog)
+    _apply_time_trials(stats, catalog)
+    album_counts = _album_unlocked_counts(rows, catalog)
+    store_global_milli = _store_global_milli(album_counts, catalog)
+    state, _total_milli = _achievement_state(
+        stats, catalog, store_global_milli, _workshop_skin_bonuses(catalog)
+    )
+    return sum(bool(info.get("unlocked")) for info in state.values()), len(catalog.get("achievements") or [])
 
 
 def scan_existing_log(log_path: Path, state: dict[str, str]) -> None:

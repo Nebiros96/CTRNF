@@ -21,6 +21,7 @@ import urllib.request
 import webbrowser
 import zipfile
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -52,7 +53,7 @@ ACHIEVEMENT_ICON_TYPES = {
     ".jfif": "image/jpeg",
 }
 APP_NAME = "CTR Nitro Fueled - Personal Dashboard"
-APP_VERSION = "CTR - v1.5.5"
+APP_VERSION = "CTR - v1.5.7"
 APP_VERSION_TAG = APP_VERSION.rsplit(" ", 1)[-1]
 GITHUB_REPO = "Nebiros96/CTRNF"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
@@ -522,59 +523,71 @@ def display_date(value: str) -> str:
         return "null"
 
 
-def to_centis(value: str) -> int | None:
+def to_millis(value: str) -> int | None:
     raw = (value or "").strip().replace(",", ".")
     if not raw:
         return None
-    if raw[:1] in "+-":
-        raw = raw[1:]
-    if "." in raw:
-        whole, frac = raw.split(".", 1)
-        frac = (frac + "00")[:2]
-    else:
-        whole, frac = raw, "00"
-    if not whole.isdigit() or not frac.isdigit():
+    if ":" in raw:
+        match = re.fullmatch(r"(?:(\d+):)?(\d{1,2})[:.](\d{1,3})", raw)
+        if not match:
+            return None
+        minutes_s, seconds_s, fraction_s = match.groups()
+        minutes, seconds = int(minutes_s or 0), int(seconds_s)
+        if seconds > 59:
+            return None
+        return minutes * 60_000 + seconds * 1_000 + int(fraction_s.ljust(3, "0"))
+    try:
+        value = Decimal(raw) * 1_000
+        return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except Exception:
         return None
-    return int(whole) * 100 + int(frac)
 
 
 def dev_clock(value: str) -> str:
-    total = to_centis(value)
+    total = to_millis(value)
     if total is None:
         return (value or "").strip() or "null"
-    minutes, rest = divmod(total, 6_000)
-    seconds, centis = divmod(rest, 100)
-    return f"{minutes}:{seconds:02d}:{centis:02d}"
+    minutes, rest = divmod(total, 60_000)
+    seconds, milliseconds = divmod(rest, 1_000)
+    return f"{minutes}:{seconds:02d}:{milliseconds:03d}"
 
 
-_CLOCK_RE = re.compile(r"^(\d+):(\d{2})[:.](\d{2})$")
+def trial_clock(row: dict[str, str]) -> str:
+    raw = (row.get("time_raw") or "").strip()
+    if to_millis(raw) is not None:
+        return dev_clock(raw)
+    return dev_clock((row.get("time_seconds") or "").strip())
 
 
-def clock_centis(value: str) -> int | None:
-    """Lee un tiempo M:SS:CC o M:SS.CC. No acepta segundos sueltos."""
+_CLOCK_RE = re.compile(r"^(\d+):(\d{2})[:.](\d{2,3})$")
+
+
+def clock_millis(value: str) -> int | None:
+    """Lee relojes M:SS:CC/CCC y conserva la precisión de las filas históricas."""
     match = _CLOCK_RE.fullmatch((value or "").strip())
     if not match:
         return None
-    minutes, seconds, centis = (int(part) for part in match.groups())
-    if seconds > 59 or centis > 99:
+    minutes, seconds, fraction = match.groups()
+    seconds, milliseconds = int(seconds), int(fraction.ljust(3, "0"))
+    if seconds > 59:
         return None
-    return minutes * 6_000 + seconds * 100 + centis
+    return int(minutes) * 60_000 + seconds * 1_000 + milliseconds
 
 
-def format_signed_clock(centis: int) -> str:
+def format_signed_clock(milliseconds: int) -> str:
     """Diferencia en el mismo reloj del juego. Negativo: el PB es más rápido."""
-    sign = "−" if centis < 0 else "+" if centis > 0 else ""
-    total = abs(centis)
-    minutes, rest = divmod(total, 6_000)
-    seconds, frac = divmod(rest, 100)
-    body = f"{minutes}:{seconds:02d}:{frac:02d}"
+    sign = "−" if milliseconds < 0 else "+" if milliseconds > 0 else ""
+    total = abs(milliseconds)
+    minutes, rest = divmod(total, 60_000)
+    seconds, fraction = divmod(rest, 1_000)
+    body = f"{minutes}:{seconds:02d}:{fraction:03d}"
     return f"{sign}{body}" if sign else body
 
 
 def beat_flags(time_seconds: str, dev_time: str, velo_time: str) -> dict[str, bool]:
-    player = to_centis(time_seconds)
-    dev = to_centis(dev_time)
-    velo = to_centis(velo_time)
+    player = to_millis(time_seconds)
+    dev = to_millis(dev_time)
+    velo = to_millis(velo_time)
     return {
         "beat_dev": player is not None and dev is not None and player < dev,
         "beat_velo": player is not None and velo is not None and player < velo,
@@ -588,12 +601,17 @@ def trial_card(row: dict[str, str], skin_by_raw: dict[str, dict[str, str]]) -> d
         return None
     skin = (row.get("skin") or "null").strip()
     skin_data = skin_by_raw.get(skin, {})
+    time_raw = (row.get("time_raw") or "").strip()
+    if to_millis(time_raw) is not None:
+        time_raw = dev_clock(time_raw)
+    elif seconds >= 0:
+        time_raw = dev_clock(str(seconds))
     return {
         "seconds": seconds,
         "time_seconds": (row.get("time_seconds") or "").strip(),
         "character": (skin_data.get("character") or "").strip() or "null",
         "skin_url": (skin_data.get("url") or "").strip(),
-        "time_raw": (row.get("time_raw") or "").strip() or "null",
+        "time_raw": time_raw or "null",
         "date": display_date(row.get("captured_at", "")),
         "captured_at": row.get("captured_at", ""),
         "pb": (row.get("pb") or "0").strip(),
@@ -636,7 +654,7 @@ def profile_logs(trials: list[dict], rallies: list[dict], tracks: list[dict], sk
                          "character": skin_data.get("character") or "—",
                          "skin": skin_data.get("skin_name") or skin or "—",
                          "skin_url": skin_data.get("url") or "",
-                         "result": (row.get("time_raw") if mode == "Time Trial" else row.get("score")) or "",
+                         "result": (trial_clock(row) if mode == "Time Trial" else row.get("score")) or "",
                          "multiplier": (row.get("multiplier") or "").strip() if mode == "Ring Rally" else "",
                          "wumpas": earnings.get(("time_trial" if mode == "Time Trial" else "rally_ring", (row.get("id") or "").strip())),
                          "date": date, "captured_at": captured_at,
@@ -647,7 +665,7 @@ def profile_logs(trials: list[dict], rallies: list[dict], tracks: list[dict], sk
 
 
 def reference_entry(kind: str, character: str, skin_url: str, raw_time: str) -> dict | None:
-    if to_centis(raw_time) is None:
+    if to_millis(raw_time) is None:
         return None
     return {
         "kind": kind,
@@ -684,7 +702,7 @@ def profile_character_totals(characters: list[dict], skins: list[dict], trials: 
     }
     skin_character = {row.get("skin", ""): row.get("character_id", "") for row in skins}
     track_names = {row.get("track", ""): row.get("track_clean") or row.get("track", "") for row in tracks}
-    developer_times = {row.get("track", ""): to_centis(row.get("dev_time") or "") for row in tracks}
+    developer_times = {row.get("track", ""): to_millis(row.get("dev_time") or "") for row in tracks}
     best_by_track = {}
     best_by_character_track = {}
     for row in trials:
@@ -723,11 +741,11 @@ def profile_character_totals(characters: list[dict], skins: list[dict], trials: 
             best = best_by_character_track.get((character["character_id"], track))
             if best:
                 best_row = best[1]
-                breakdown["best_time"] = (best_row.get("time_raw") or "").strip() or dev_clock(str(best[0][0]))
+                breakdown["best_time"] = trial_clock(best_row)
                 breakdown["best_seconds"] = best[0][0]
                 breakdown["best_pb"] = str(best_row.get("pb") or "0").strip() == "1"
                 dev = developer_times.get(track)
-                breakdown["best_top1"] = best_by_track[track][1] is best_row and (dev is None or round(best[0][0] * 100) <= dev)
+                breakdown["best_top1"] = best_by_track[track][1] is best_row and (dev is None or core._millis_from_seconds(best[0][0]) <= dev)
         character["tracks"] = list(character["tracks"].values())
     return sorted(totals.values(), key=lambda row: row["character"].casefold())
 
@@ -754,21 +772,21 @@ def track_indicators(rows: list[dict[str, str]]) -> dict:
     variance = sum((value - mean) ** 2 for value in values) / len(values)
     return {
         "records": len(rows),
-        "absolute": round(delta, 2),
-        "relative": round(delta / first * 100, 1) if first else None,
-        "stdev": round(variance ** 0.5, 2),
+        "absolute": round(delta, 3),
+        "relative": round(delta / first * 100, 3) if first else None,
+        "stdev": round(variance ** 0.5, 3),
         "average": mean,
     }
 
 
 def developer_rank(entries: list[dict], raw_time: str) -> int | None:
-    target = to_centis(raw_time)
+    target = to_millis(raw_time)
     if target is None:
         return None
     ahead = sum(
         1
         for item in entries
-        if (player := to_centis(item.get("time_seconds", ""))) is not None and player <= target
+        if (player := to_millis(item.get("time_seconds", ""))) is not None and player <= target
     )
     return ahead + 1
 
@@ -964,7 +982,7 @@ class DashboardState:
                         try:
                             value = float((row.get("time_seconds") or "").replace(",", "."))
                             if value > 0:
-                                track["trial_history"].append({"value": value, "label": row.get("time_raw", ""), "date": row.get("captured_at", "")})
+                                track["trial_history"].append({"value": value, "label": trial_clock(row), "date": row.get("captured_at", "")})
                         except ValueError:
                             pass
                 for row in rallies:
@@ -989,7 +1007,7 @@ class DashboardState:
                 track["rally_score"] = sum(core._cell_int(row, "score_mult") if (row.get("score_mult") or "").strip() else core._cell_int(row, "score") for row in track_rallies)
                 track["rally_available"] = not core.is_mod_track(track)
             progress = core.build_rally_progression(rallies)
-            trophies = core.build_trophies(rallies)
+            trophy_unlocked, trophy_total = core.build_trophy_summary(rallies)
             profiles = load_profiles()
             active_user = next((p["name"] for p in profiles["profiles"] if p["id"] == profiles.get("active")), "")
             with craft.LOCK:
@@ -999,12 +1017,18 @@ class DashboardState:
                     "crates": crates, "crate_inventory": crate_state["inventory"], "crate_acquired": crate_state["acquired"],
                     "log_found": core.DEFAULT_LOG is not None and core.DEFAULT_LOG.is_file(),
                     "balance": core.wallet_balance(), "catalog": catalog,
+                    "profile_album": {
+                        "progression": progress["characters"],
+                        "active_character_id": progress["active_character_id"],
+                        "multiplier": progress["multiplier"],
+                        "store_bonus": progress["store_bonus"],
+                    },
                     "logs": profile_logs(trials, rallies, tracks, skins, core.ensure_wallet()),
                     "characters": profile_character_totals(read_csv(core.CHARACTERS_CSV_PATH), skins, trials, rallies, tracks),
                     "favorite": skin_by_raw.get(favorite), "favorite_runs": counts.get(favorite, 0),
                     "trial_records": len(trials), "rally_records": len(rallies),
                     "skins_unlocked": progress["unlocked"], "skins_total": progress["total_skins"],
-                    "trophies_unlocked": trophies["unlocked"], "trophies_total": trophies["total"]}
+                    "trophies_unlocked": trophy_unlocked, "trophies_total": trophy_total}
         if mode == "store":
             with self.lock:
                 running = self.game_running
@@ -1074,7 +1098,7 @@ class DashboardState:
                     "character": (skin_data.get("character") or "").strip() or "null",
                     "skin_url": (skin_data.get("url") or "").strip(),
                     "seconds": value,
-                    "time_raw": (row.get("score") if rally_mode else row.get("time_raw") or "").strip() or "null",
+                    "time_raw": ((row.get("score") or "") if rally_mode else trial_clock(row)).strip() or "null",
                     "score": (row.get("score") or "").strip(),
                     "laps": (row.get("laps") or "").strip(),
                     "date": display_date(row.get("captured_at", "")),
@@ -1100,7 +1124,7 @@ class DashboardState:
                 "track_clean": (track_data.get("track_clean") or "").strip() or "null",
                 "character": (skin_data.get("character") or "").strip() or "null",
                 "skin": skin,
-                "time_raw": (newest.get("score") if rally_mode else newest.get("time_raw") or "").strip() or "null",
+                "time_raw": ((newest.get("score") or "") if rally_mode else trial_clock(newest)).strip() or "null",
                 "score": (newest.get("score") or "").strip(),
                 "laps": (newest.get("laps") or "").strip(),
                 "pb": (newest.get("pb") or "0").strip(),
@@ -1278,11 +1302,11 @@ class DashboardState:
 
         def clock_of(row: dict[str, str] | None, seconds: float | None) -> str:
             raw = ((row or {}).get("time_raw") or "").strip()
-            if clock_centis(raw) is not None:
-                return raw
+            if clock_millis(raw) is not None:
+                return dev_clock(raw)
             if seconds is None:
                 return ""
-            shown = dev_clock(f"{seconds:.2f}")
+            shown = dev_clock(f"{seconds:.3f}")
             return "" if shown == "null" else shown
 
         pb = clock_of(best_row, best_seconds)
@@ -1292,9 +1316,9 @@ class DashboardState:
             except (TypeError, ValueError):
                 last_seconds = None
             last_clock = clock_of(last_row, last_seconds)
-            last_centis = clock_centis(last_clock)
-            pb_centis = clock_centis(pb)
-            delta = last_centis - pb_centis if last_centis is not None and pb_centis is not None else None
+            last_millis = clock_millis(last_clock)
+            pb_millis = clock_millis(pb)
+            delta = last_millis - pb_millis if last_millis is not None and pb_millis is not None else None
             who = identity((last_row or {}).get("skin", "")) if last_row else live_identity
             return {
                 **base,
@@ -1302,16 +1326,16 @@ class DashboardState:
                 "time": last_clock,
                 "date": shown_date(last_row),
                 "records": records,
-                "delta_centis": delta,
+                "delta_millis": delta,
                 "delta": format_signed_clock(delta) if delta is not None else "",
             }
 
         dev = dev_clock(track_row.get("dev_time") or "")
         if dev == "null":
             dev = ""
-        pb_centis = clock_centis(pb)
-        dev_centis = clock_centis(dev)
-        delta = pb_centis - dev_centis if pb_centis is not None and dev_centis is not None else None
+        pb_millis = clock_millis(pb)
+        dev_millis = clock_millis(dev)
+        delta = pb_millis - dev_millis if pb_millis is not None and dev_millis is not None else None
         who = identity((best_row or {}).get("skin", "")) if best_row else {}
         return {
             **base,
@@ -1321,7 +1345,7 @@ class DashboardState:
             "dev_time": dev,
             "dev_name": (track_row.get("dev_name") or "").strip(),
             "dev_url": (track_row.get("dev_url") or "").strip(),
-            "delta_centis": delta,
+            "delta_millis": delta,
             "delta": format_signed_clock(delta) if delta is not None else "",
             "beat_dev": delta is not None and delta < 0,
         }
@@ -1338,7 +1362,7 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "CTRTimeTrialDashboard/1.5.5"
+    server_version = "CTRTimeTrialDashboard/1.5.7"
 
     def log_message(self, format: str, *args) -> None:
         return
@@ -1417,6 +1441,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, image.read_bytes(), content_type)
             except OSError:
                 self._send(404, b"Not found", "text/plain; charset=utf-8")
+            return
+
+        if path.startswith("/skins/"):
+            from urllib.parse import unquote
+            name = unquote(path.removeprefix("/skins/"))
+            image = (core.SKIN_IMAGE_DIR / name).resolve()
+            root = core.SKIN_IMAGE_DIR.resolve()
+            if name != Path(name).name or image.parent != root or image.suffix.lower() not in {".png", ".jpg", ".jpeg"} or not image.is_file():
+                self._send(404, b"Not found", "text/plain; charset=utf-8")
+                return
+            content_type = "image/png" if image.suffix.lower() == ".png" else "image/jpeg"
+            self._send(200, image.read_bytes(), content_type)
             return
 
         if path.startswith("/achievements/"):

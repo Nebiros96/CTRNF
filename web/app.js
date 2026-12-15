@@ -8,6 +8,8 @@ let lastTrialSignature = "";
 let lastGhostSignature = "";
 const browsedTrackByMode = { time_trial: "", rally_ring: "" };
 let refreshSerial = 0;
+let refreshInFlight = false;
+let refreshPending = false;
 let currentMode = "rally_ring";
 let progressCharacterId = "";
 let progressQuery = "";
@@ -124,14 +126,22 @@ function updateAsset(kind, raw) {
   }
 }
 
-function clockCentis(raw) {
-  const match = /^(\d+):(\d{2}):(\d{2})$/.exec(raw || "");
+function clockMillis(raw) {
+  const match = /^(\d+):(\d{2})[:.](\d{2,3})$/.exec(raw || "");
   if (!match) return Number.POSITIVE_INFINITY;
-  return Number(match[1]) * 6000 + Number(match[2]) * 100 + Number(match[3]);
+  const fraction = Number(match[3].padEnd(3, "0"));
+  return Number(match[1]) * 60000 + Number(match[2]) * 1000 + fraction;
+}
+
+function formatClock(raw) {
+  const value = String(raw ?? "").trim();
+  const milliseconds = clockMillis(value);
+  if (Number.isFinite(milliseconds)) return clockFromSeconds(milliseconds / 1000);
+  return clockFromSeconds(value);
 }
 
 function byTime(a, b) {
-  const delta = clockCentis(a.time_raw) - clockCentis(b.time_raw);
+  const delta = clockMillis(a.time_raw) - clockMillis(b.time_raw);
   if (delta) return delta;
   const referenceDelta = (a.reference ? 1 : 0) - (b.reference ? 1 : 0);
   if (referenceDelta) return referenceDelta;
@@ -147,19 +157,19 @@ function leaderboardTimes(rows, catalog, trackKey) {
   return top;
 }
 
-function formatDelta(centis) {
-  const seconds = Math.floor(centis / 100);
-  const frac = centis % 100;
-  return `+ ${String(seconds).padStart(2, "0")}:${String(frac).padStart(2, "0")}`;
+function formatDelta(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  const fraction = Math.abs(milliseconds % 1000);
+  return `+ ${String(seconds).padStart(2, "0")}:${String(fraction).padStart(3, "0")}`;
 }
 
 function formatPbGap(raw) {
   const value = Number(String(raw ?? "").replace(",", "."));
   if (!Number.isFinite(value)) return "";
-  const centis = Math.round(Math.abs(value) * 100);
-  const seconds = Math.floor(centis / 100);
-  const frac = centis % 100;
-  const body = `${String(seconds).padStart(2, "0")}:${String(frac).padStart(2, "0")}`;
+  const milliseconds = Math.round(Math.abs(value) * 1000);
+  const seconds = Math.floor(milliseconds / 1000);
+  const fraction = milliseconds % 1000;
+  const body = `${String(seconds).padStart(2, "0")}:${String(fraction).padStart(3, "0")}`;
   if (value < 0) return `− ${body}`;
   if (value > 0) return `+ ${body}`;
   return body;
@@ -178,16 +188,16 @@ function profileCount(value) {
 function formatSpread(raw) {
   const value = Number(raw);
   if (!Number.isFinite(value)) return "null";
-  const centis = Math.round(Math.abs(value) * 100);
-  const seconds = Math.floor(centis / 100);
-  const frac = centis % 100;
-  return `${String(seconds).padStart(2, "0")}:${String(frac).padStart(2, "0")}`;
+  const milliseconds = Math.round(Math.abs(value) * 1000);
+  const seconds = Math.floor(milliseconds / 1000);
+  const fraction = milliseconds % 1000;
+  return `${String(seconds).padStart(2, "0")}:${String(fraction).padStart(3, "0")}`;
 }
 
 function formatRelative(raw) {
   const value = Number(raw);
   if (!Number.isFinite(value)) return "null";
-  const body = `${Math.abs(value).toFixed(1)}%`;
+  const body = `${Math.abs(value).toFixed(3)}%`;
   if (value < 0) return `− ${body}`;
   if (value > 0) return `+ ${body}`;
   return body;
@@ -232,12 +242,12 @@ function clockFromSeconds(raw) {
   if (!normalized) return "null";
   const value = Number(normalized);
   if (!Number.isFinite(value)) return "null";
-  const centis = Math.round(value * 100);
-  const minutes = Math.floor(centis / 6000);
-  const rest = centis % 6000;
-  const seconds = Math.floor(rest / 100);
-  const frac = rest % 100;
-  return `${minutes}:${String(seconds).padStart(2, "0")}:${String(frac).padStart(2, "0")}`;
+  const milliseconds = Math.round(value * 1000);
+  const minutes = Math.floor(milliseconds / 60000);
+  const rest = milliseconds % 60000;
+  const seconds = Math.floor(rest / 1000);
+  const fraction = rest % 1000;
+  return `${minutes}:${String(seconds).padStart(2, "0")}:${String(fraction).padStart(3, "0")}`;
 }
 
 function ghostIcon(slot, url, alt) {
@@ -257,7 +267,7 @@ function ghostRow(entry) {
   name.textContent = entry.name || "null";
   const time = document.createElement("div");
   time.className = "ghost-time";
-  time.textContent = entry.time || "null";
+  time.textContent = formatClock(entry.time);
   row.append(slot, name, time);
   return row;
 }
@@ -272,10 +282,10 @@ function renderGhosts(data) {
   const pb = (data.top10 || []).find((row) => row.time_raw && row.time_raw !== "null");
   const devName = dev?.character || catalogTrack.dev_name || rawTrack.dev_name || "null";
   const entries = [
-    { name: "Velo", time: velo?.time_raw || clockFromSeconds(rawTrack.velo_time), url: VELO_BEAT_ICON },
-    { name: devName, time: dev?.time_raw || catalogTrack.dev_time || clockFromSeconds(rawTrack.dev_time), url: (dev?.skin_url || catalogTrack.dev_url || rawTrack.dev_url || "").trim() },
-    { name: "Personal Best", time: pb?.time_raw || "null", url: (pb?.skin_url || "").trim() },
-  ].sort((a, b) => clockCentis(a.time) - clockCentis(b.time));
+    { name: "Velo", time: formatClock(velo?.time_raw || rawTrack.velo_time), url: VELO_BEAT_ICON },
+    { name: devName, time: formatClock(dev?.time_raw || catalogTrack.dev_time || rawTrack.dev_time), url: (dev?.skin_url || catalogTrack.dev_url || rawTrack.dev_url || "").trim() },
+    { name: "Personal Best", time: formatClock(pb?.time_raw), url: (pb?.skin_url || "").trim() },
+  ].sort((a, b) => clockMillis(a.time) - clockMillis(b.time));
   const signature = JSON.stringify({ key, entries });
   if (signature === lastGhostSignature) return;
   lastGhostSignature = signature;
@@ -309,7 +319,7 @@ function renderLastTrial(last) {
     return;
   }
 
-  renderLastResult(title, last, last.time_raw || "null");
+  renderLastResult(title, last, formatClock(last.time_raw));
 
   const icons = [];
   if (last.beat_dev) icons.push([DEV_BEAT_ICON, "Beats the developer"]);
@@ -353,10 +363,10 @@ function fillCards(box, records, options = {}) {
     return;
   }
 
-  const bestCentis = records.reduce((best, record) => {
-    const centis = options.scoreMode ? Number(record.score) : clockCentis(record.time_raw);
-    if (options.scoreMode) return centis > best ? centis : best;
-    return centis < best ? centis : best;
+  const bestValue = records.reduce((best, record) => {
+    const milliseconds = options.scoreMode ? Number(record.score) : clockMillis(record.time_raw);
+    if (options.scoreMode) return milliseconds > best ? milliseconds : best;
+    return milliseconds < best ? milliseconds : best;
   }, options.scoreMode ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY);
 
   let playerRank = 0;
@@ -413,7 +423,7 @@ function fillCards(box, records, options = {}) {
     pbLine.className = "pb-line";
     const time = document.createElement("div");
     time.className = "pb";
-    time.textContent = options.scoreMode ? `${formatScore(record.score)} pts` : (record.time_raw || "null");
+    time.textContent = options.scoreMode ? `${formatScore(record.score)} pts` : clockFromSeconds(clockMillis(record.time_raw) / 1000);
     pbLine.append(time);
 
     const date = document.createElement("div");
@@ -455,7 +465,7 @@ function fillCards(box, records, options = {}) {
     }
 
     if (!reference || options.gapOnReferences) {
-      const delta = options.scoreMode ? bestCentis - Number(record.score) : clockCentis(record.time_raw) - bestCentis;
+      const delta = options.scoreMode ? bestValue - Number(record.score) : clockMillis(record.time_raw) - bestValue;
       if (Number.isFinite(delta) && delta > 0) {
         const gap = document.createElement("div");
         gap.className = "delta";
@@ -510,7 +520,7 @@ function paintGlobalMultiplier(raw, storeBonus) {
   const details = document.createElement("div");
   details.className = "multiplier-help-popover";
   details.hidden = true;
-  details.textContent = "Each unlocked skin adds: Basic 0.001 · Exotic 0.002 · Legendary 0.003 · Beenox 0.005 · Ultra 0.01. Workshop track upgrades can increase skin bonuses. Each unlocked trophy and purchased store item adds its unconditional bonus. Conditional store bonuses are added only when their requirements are met.";
+  details.textContent = "Each unlocked skin adds: Basic 0.001 · Exotic 0.002 · Legendary 0.003 · Beenox 0.005 · Ultra 0.01 · Grand Prix 0.01. Workshop track upgrades can increase skin bonuses. Each unlocked trophy and purchased store item adds its unconditional bonus. Conditional store bonuses are added only when their requirements are met.";
   helpButton.addEventListener("click", () => {
     details.hidden = !details.hidden;
     helpButton.setAttribute("aria-expanded", String(!details.hidden));
@@ -535,6 +545,7 @@ function paintSkinTotals(characters) {
     { key: "legendary", label: "Legendary" },
     { key: "beenox", label: "Beenox" },
     { key: "ultra", label: "Ultra" },
+    { key: "grand prix", label: "Grand Prix" },
   ];
   const totals = Object.fromEntries(types.map(({ key }) => [key, { unlocked: 0, total: 0 }]));
   for (const character of characters) {
@@ -552,7 +563,7 @@ function paintSkinTotals(characters) {
     const item = totals[key];
     const ratio = item.total ? item.unlocked / item.total : 0;
     const card = document.createElement("div");
-    card.className = `skin-total type-${key}`;
+    card.className = `skin-total type-${key.replace(/\s+/g, "-")}`;
     const pie = document.createElement("div");
     pie.className = "skin-pie";
     pie.style.setProperty("--p", ratio.toFixed(4));
@@ -691,7 +702,7 @@ function paintAlbum(character) {
     name.className = "skin-title";
     name.textContent = skin.skin_name || "null";
     const type = document.createElement("div");
-    type.className = `skin-type type-${(skin.skin_type || "").toLowerCase()}`;
+    type.className = `skin-type type-${(skin.skin_type || "").trim().toLowerCase().replace(/\s+/g, "-")}`;
     type.textContent = skin.skin_type || "null";
     const state = document.createElement("div");
     state.className = "skin-state";
@@ -878,21 +889,21 @@ function selectedTrackRow() {
   return find(appState?.tracks, "track", (appState?.selected?.track || "").trim());
 }
 
-function inputCentis(raw) {
+function inputMillis(raw) {
   const value = String(raw || "").trim();
-  const triple = /^(\d+):(\d{2}):(\d{2})$/.exec(value);
-  if (triple) return Number(triple[1]) * 6000 + Number(triple[2]) * 100 + Number(triple[3]);
-  const dotted = /^(?:(\d{1,2}):)?(\d{1,2})[.,](\d{1,2})$/.exec(value);
+  const triple = /^(\d+):(\d{2}):(\d{2,3})$/.exec(value);
+  if (triple) return Number(triple[1]) * 60000 + Number(triple[2]) * 1000 + Number(triple[3].padEnd(3, "0"));
+  const dotted = /^(?:(\d{1,2}):)?(\d{1,2})[.,](\d{1,3})$/.exec(value);
   if (!dotted) return null;
-  return Number(dotted[1] || 0) * 6000 + Number(dotted[2]) * 100 + Number(dotted[3].padEnd(2, "0"));
+  return Number(dotted[1] || 0) * 60000 + Number(dotted[2]) * 1000 + Number(dotted[3].padEnd(3, "0"));
 }
 
 function impossibleTimeError(raw) {
   const track = selectedTrackRow();
   const seconds = Number(String(track.time_threshold || "").trim().replace(",", "."));
   if (!Number.isFinite(seconds)) return "";
-  const entered = inputCentis(raw);
-  if (entered == null || entered > Math.round(seconds * 100)) return "";
+  const entered = inputMillis(raw);
+  if (entered == null || entered > Math.round(seconds * 1000)) return "";
   const name = track.track_clean || "this track";
   return `That time can't be saved. The limit for ${name} is ${clockFromSeconds(track.time_threshold)}.`;
 }
@@ -908,18 +919,18 @@ function impossibleScoreError(raw) {
 
 function timeInputError(raw) {
   const value = raw.trim();
-  const triple = /^(\d+):(\d{2}):(\d{2})$/.exec(value);
+  const triple = /^(\d+):(\d{2}):(\d{2,3})$/.exec(value);
   if (triple) {
-    if (Number(triple[2]) > 59 || Number(triple[3]) > 99) {
-      return "seconds must be 00–59 and hundredths 00–99";
+    if (Number(triple[2]) > 59 || Number(triple[3]) > 999) {
+      return "seconds must be 00–59 and milliseconds 000–999";
     }
     return "";
   }
-  const dotted = /^(?:(\d{1,2}):)?(\d{1,2})[.,](\d{1,2})$/.exec(value);
-  if (!dotted) return "use M:SS:CC, M:SS.CC, or SS.CC";
-  const centiseconds = Number(dotted[3].padEnd(2, "0"));
-  if (Number(dotted[2]) > 59 || centiseconds > 99) {
-    return "seconds must be 00–59 and hundredths 00–99";
+  const dotted = /^(?:(\d{1,2}):)?(\d{1,2})[.,](\d{1,3})$/.exec(value);
+  if (!dotted) return "use M:SS:CC, M:SS:CCC, M:SS.CCC, or SS.CCC";
+  const milliseconds = Number(dotted[3].padEnd(3, "0"));
+  if (Number(dotted[2]) > 59 || milliseconds > 999) {
+    return "seconds must be 00–59 and milliseconds 000–999";
   }
   return "";
 }
@@ -1033,12 +1044,14 @@ function requestSave(mode) {
     });
     return;
   }
-  const time = $("time").value.trim();
+  let time = $("time").value.trim();
   const error = timeInputError(time) || impossibleTimeError(time);
   if (error) {
     setStatus("status", error, true);
     return;
   }
+  time = clockFromSeconds(inputMillis(time) / 1000);
+  $("time").value = time;
   openConfirm({
     mode: "time_trial",
     focusId: "time",
@@ -1091,7 +1104,7 @@ async function commitConfirm() {
     pendingLoot = Array.isArray(data.loot) ? data.loot : [];
     if (data.loot_error) setStatus(draft.statusId, `Race saved; crates could not be delivered: ${data.loot_error}`, true);
     openResume(draft, data.record || {}, Array.isArray(data.unlocks) ? data.unlocks : []);
-    await refresh();
+    await refresh(true);
   } catch (error) {
     $("confirm-ok").disabled = false;
     $("confirm-ok").textContent = "Confirm";
@@ -1185,7 +1198,7 @@ function formatTrophyAmount(trophy) {
 }
 
 function formatTrophyDate(value) {
-  if (!value) return "Locked";
+  if (!value) return "Unlocked";
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
   if (match) return `${match[3]}/${match[2]}/${match[1]}`;
   const date = new Date(value);
@@ -1535,12 +1548,12 @@ async function buyStoreItem(itemId, confirmed) {
     storeSignature = "";
     status.textContent = "Purchased. The bonus applies on the next Ring Rally.";
     status.className = "status";
-    await refresh();
+    await refresh(true);
   } catch (error) {
     storeSignature = "";
     status.textContent = error.message;
     status.className = "status error";
-    await refresh();
+    await refresh(true);
   }
 }
 
@@ -1553,8 +1566,8 @@ function profileGames(tracks) {
     groups.get(name).push(track);
   }
   return [...groups].map(([name, group]) => {
-    const pb = group.map((track) => clockCentis(track.pb));
-    const dev = group.map((track) => clockCentis(track.dev_time));
+    const pb = group.map((track) => clockMillis(track.pb));
+    const dev = group.map((track) => clockMillis(track.dev_time));
     const complete = pb.every(Number.isFinite);
     const devComplete = dev.every((value) => Number.isFinite(value) && value > 0);
     const pbTotal = pb.reduce((sum, value) => sum + value, 0);
@@ -1563,9 +1576,9 @@ function profileGames(tracks) {
     const scoreCount = group.reduce((sum, track) => sum + (track.rally_history || []).length, 0);
     return {
       track: name, track_clean: name, records: group.reduce((sum, track) => sum + track.records, 0),
-      pb: complete ? clockFromSeconds(pbTotal / 100) : "null",
-      dev_time: devComplete ? clockFromSeconds(devTotal / 100) : "null",
-      trial_history: complete ? [{ value: pbTotal / 100 }] : [],
+      pb: complete ? clockFromSeconds(pbTotal / 1000) : "null",
+      dev_time: devComplete ? clockFromSeconds(devTotal / 1000) : "null",
+      trial_history: complete ? [{ value: pbTotal / 1000 }] : [],
       top5: [{ beat_velo: group.every((track) => track.top5?.[0]?.beat_velo), beat_dev: group.every((track) => track.top5?.[0]?.beat_dev) }],
       rally_available: true, rally_records: rallyRecords,
       rally_pb: group.every((track) => track.rally_pb != null) ? group.reduce((sum, track) => sum + track.rally_pb, 0) : null,
@@ -1589,8 +1602,8 @@ function profileLogsTable(logs) {
       case "result": {
         if (!log.result) return null;
         if (log.mode === "Ring Rally") { const value = Number(log.result); return Number.isFinite(value) ? value : null; }
-        const match = /^(\d+):(\d{2}):(\d{2})$/.exec(log.result);
-        return match ? Number(match[1]) * 6000 + Number(match[2]) * 100 + Number(match[3]) : null;
+        const milliseconds = clockMillis(log.result);
+        return Number.isFinite(milliseconds) ? milliseconds : null;
       }
       case "character": return `${log.character} ${log.skin}`.toLocaleLowerCase();
       default: return String(log[profileLogsSort.key] || "").toLocaleLowerCase();
@@ -1607,7 +1620,7 @@ function profileLogsTable(logs) {
   profileLogsPage = Math.max(0, Math.min(profileLogsPage, pages - 1));
   const start = profileLogsPage * 50;
   const rows = logs.slice(start, start + 50).map((log) => {
-    const result = log.result ? (log.mode === "Ring Rally" && /^\d+$/.test(log.result) ? formatScore(log.result) : log.result) : "—";
+    const result = log.result ? (log.mode === "Ring Rally" && /^\d+$/.test(log.result) ? formatScore(log.result) : (log.mode === "Time Trial" ? formatClock(log.result) : log.result)) : "—";
     const multiplier = log.multiplier !== "" && log.multiplier != null && Number.isFinite(Number(log.multiplier)) ? formatFactor(log.multiplier) : "—";
     const coins = log.wumpas != null && /^\d+$/.test(String(log.wumpas)) ? formatCoins(log.wumpas) : "—";
     return `<tr><td>${escape(log.id)}</td><td>${escape(log.track)}</td><td><div class="profile-log-character"><span class="profile-log-avatar" data-skin-url="${escape(log.skin_url || "")}"></span><span>${escape(log.character)}<small>${escape(log.skin)}</small></span></div></td><td>${escape(result)}</td>${profileLogsMode === "Ring Rally" ? `<td>${escape(multiplier)}</td>` : ""}<td>${escape(coins)}</td><td>${escape(log.date)}</td></tr>`;
@@ -1647,7 +1660,7 @@ function showProfileState(data) {
   const sortValue = (track) => {
     const difference = profileDevDifference(track);
     switch (profileSort.key) {
-      case "trial": { const value = clockCentis(track.pb); return Number.isFinite(value) ? value : null; }
+      case "trial": { const value = clockMillis(track.pb); return Number.isFinite(value) ? value : null; }
       case "absolute": return difference.absoluteValue;
       case "relative": return difference.relativeValue;
       case "trialRuns": return track.records;
@@ -1677,7 +1690,7 @@ function showProfileState(data) {
       const best = track.top5?.[0];
       const icons = `${best?.beat_velo ? `<img class="profile-beat-icon" src="${VELO_BEAT_ICON}" alt="Velo beaten" title="Velo beaten">` : ""}${best?.beat_dev ? `<img class="profile-beat-icon" src="${DEV_BEAT_ICON}" alt="Developer beaten" title="Developer beaten">` : ""}`;
       const difference = profileDevDifference(track);
-      return `<tr>${name}<td>${track.pb === "null" ? "—" : escape(track.pb)}</td><td>${difference.absolute}</td><td><span style="color:${profileRelativeColor(difference.relativeValue)}">${difference.relative}</span></td><td>${track.records}</td><td>${icons || "—"}</td></tr>`;
+      return `<tr>${name}<td>${track.pb === "null" ? "—" : escape(formatClock(track.pb))}</td><td>${difference.absolute}</td><td><span style="color:${profileRelativeColor(difference.relativeValue)}">${difference.relative}</span></td><td>${track.records}</td><td>${icons || "—"}</td></tr>`;
     }
     if (!track.rally_available) return `<tr>${name}<td>N/A</td><td>—</td><td>—</td><td>—</td></tr>`;
     return `<tr>${name}<td>${track.rally_pb == null ? "—" : formatScore(track.rally_pb)}</td><td>${track.rally_records}</td><td>${track.rally_average == null ? "—" : formatScore(Math.round(track.rally_average))}</td><td>${formatScore(track.rally_score ?? 0)}</td><td>${formatScore(track.rally_laps ?? 0)}</td></tr>`;
@@ -1704,7 +1717,7 @@ function showProfileState(data) {
   }
   const devs = official.filter((track) => track.dev_time_surpass).length;
   const album = data.profile_album;
-  const skinBonuses = { basic: 1, exotic: 2, legendary: 3, beenox: 5, ultra: 10 };
+  const skinBonuses = { basic: 1, exotic: 2, legendary: 3, beenox: 5, ultra: 10, "grand prix": 10 };
   const skinMilli = album?.progression?.reduce((sum, character) => sum + (character.skins || []).reduce((total, skin) => total + (skin.unlocked ? (skin.bonus_milli ?? skinBonuses[(skin.skin_type || "").trim().toLowerCase()] ?? 0) : 0), 0), 0);
   const itemBonus = album?.store_bonus?.always;
   const globalBonus = album && Number.isFinite(Number(album.multiplier)) && Number.isFinite(Number(itemBonus)) ? Number(album.multiplier) + Number(itemBonus) : null;
@@ -2025,7 +2038,7 @@ function profileTopFive(track, isTime) {
     info.append(name, meta);
     const value = document.createElement("strong");
     value.className = "profile-top-value";
-    value.textContent = isTime ? entry.time_raw : formatScore(entry.value);
+    value.textContent = isTime ? formatClock(entry.time_raw) : formatScore(entry.value);
     const result = document.createElement("div");
     result.className = "profile-top-result";
     result.append(value);
@@ -2033,7 +2046,7 @@ function profileTopFive(track, isTime) {
       const gap = document.createElement("span");
       gap.className = "profile-top-gap";
       gap.textContent = isTime
-        ? formatDelta(clockCentis(entry.time_raw) - clockCentis(entries[0].time_raw))
+        ? formatDelta(clockMillis(entry.time_raw) - clockMillis(entries[0].time_raw))
         : `− ${formatScore(entries[0].value - entry.value)} pts`;
       result.append(gap);
     }
@@ -2045,17 +2058,17 @@ function profileTopFive(track, isTime) {
 }
 
 function profileDevDifference(track) {
-  const devCentis = clockCentis(track.dev_time);
+  const devMillis = clockMillis(track.dev_time);
   const values = (track.trial_history || []).map((item) => item.value);
-  if (!Number.isFinite(devCentis) || devCentis <= 0 || !values.length) return { absolute: "—", relative: "—", absoluteValue: null, relativeValue: null };
-  const deltaCentis = Math.round(Math.min(...values) * 100) - devCentis;
-  const sign = deltaCentis < 0 ? "−" : deltaCentis > 0 ? "+" : "";
-  const absolute = Math.abs(deltaCentis);
+  if (!Number.isFinite(devMillis) || devMillis <= 0 || !values.length) return { absolute: "—", relative: "—", absoluteValue: null, relativeValue: null };
+  const deltaMillis = Math.round(Math.min(...values) * 1000) - devMillis;
+  const sign = deltaMillis < 0 ? "−" : deltaMillis > 0 ? "+" : "";
+  const absolute = Math.abs(deltaMillis);
   return {
-    absolute: `${sign}${String(Math.floor(absolute / 100)).padStart(2, "0")}:${String(absolute % 100).padStart(2, "0")}`,
-    relative: `${sign}${Math.abs(deltaCentis / devCentis * 100).toFixed(2)}%`,
-    absoluteValue: deltaCentis,
-    relativeValue: deltaCentis / devCentis * 100,
+    absolute: `${sign}${String(Math.floor(absolute / 1000)).padStart(2, "0")}:${String(absolute % 1000).padStart(3, "0")}`,
+    relative: `${sign}${Math.abs(deltaMillis / devMillis * 100).toFixed(3)}%`,
+    absoluteValue: deltaMillis,
+    relativeValue: deltaMillis / devMillis * 100,
   };
 }
 
@@ -2123,8 +2136,8 @@ function profileChart(name, history, isTime, devTime) {
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", `${name}: ${history.length} personal bests by date. ${isTime ? "Lower is better." : "Higher is better."}`);
   const values = history.map((item) => item.value);
-  const devCentis = isTime ? clockCentis(devTime) : Infinity;
-  const reference = Number.isFinite(devCentis) && devCentis > 0 ? devCentis / 100 : null;
+  const devMillis = isTime ? clockMillis(devTime) : Infinity;
+  const reference = Number.isFinite(devMillis) && devMillis > 0 ? devMillis / 1000 : null;
   const rangeValues = reference == null ? values : [...values, reference];
   const min = Math.min(...rangeValues), max = Math.max(...rangeValues);
   const padding = Math.max((max - min) * 0.12, isTime ? 0.5 : Math.max(max * 0.05, 1));
@@ -2135,7 +2148,7 @@ function profileChart(name, history, isTime, devTime) {
     ? 64 + (history[i].timestamp - firstDate) * 420 / (lastDate - firstDate)
     : 64 + i * 420 / (history.length - 1);
   const y = (v) => 15 + (high - v) * 155 / (high - low);
-  const format = (v) => isTime ? `${Math.floor(v / 60)}:${(v % 60).toFixed(2).padStart(5, "0")}` : Math.round(v).toLocaleString("en-US");
+  const format = (v) => isTime ? `${Math.floor(v / 60)}:${(v % 60).toFixed(3).padStart(6, "0")}` : Math.round(v).toLocaleString("en-US");
   for (let i = 0; i < 3; i++) {
     const v = high - (high - low) * i / 2;
     const line = document.createElementNS(ns, "line");
@@ -2235,7 +2248,7 @@ function setView(name) {
   }
   window.scrollTo({ top: 0 });
   if (name === "craft") loadCraft();
-  else refresh();
+  else refresh(true);
 }
 
 const workshopPreview = new URLSearchParams(location.search).get("workshop_preview") === "1";
@@ -2885,29 +2898,24 @@ function paintHeaderCoins(data) {
   $("header-coin-balance").textContent = formatCoins(data.balance);
 }
 
-async function loadHeaderProfile() {
-  try {
-    const response = await fetch("/api/state?mode=profile", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    $("header-player-name").textContent = data.user_name || "Player";
-  } catch {
-    // The profile button remains usable if the server is temporarily unavailable.
-  }
-}
-
-async function refresh() {
+async function refresh(queueIfBusy = false) {
   if (!$("view-craft").hidden) return;
+  if (refreshInFlight) {
+    if (queueIfBusy) {
+      refreshPending = true;
+      refreshSerial += 1;
+    }
+    return;
+  }
+  refreshInFlight = true;
   const requestId = ++refreshSerial;
   const track = browsedTrackByMode[currentMode];
   const params = new URLSearchParams({ mode: currentMode });
   if (track) params.set("track", track);
   const url = `/api/state?${params}`;
   try {
-    const albumRequest = currentMode === "profile" ? fetch("/api/state?mode=rally_progress", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).catch(() => null) : null;
     const response = await fetch(url, { cache: "no-store" });
     const data = await response.json();
-    if (albumRequest) data.profile_album = await albumRequest;
     if (requestId !== refreshSerial) return;
     if (!response.ok) throw new Error(data.error || "Couldn't load data");
     paintHeaderCoins(data);
@@ -2922,6 +2930,12 @@ async function refresh() {
     if (requestId !== refreshSerial) return;
     $("status").textContent = error.message;
     $("status").className = "status error";
+  } finally {
+    refreshInFlight = false;
+    if (refreshPending) {
+      refreshPending = false;
+      void refresh();
+    }
   }
 }
 
@@ -2985,11 +2999,11 @@ document.addEventListener("keydown", (event) => {
 
 $("track-picker").addEventListener("change", () => {
   browsedTrackByMode.time_trial = $("track-picker").dataset.value;
-  refresh();
+  refresh(true);
 });
 $("rally-track-picker").addEventListener("change", () => {
   browsedTrackByMode.rally_ring = $("rally-track-picker").dataset.value;
-  refresh();
+  refresh(true);
 });
 for (const menu of document.querySelectorAll(".track-menu")) {
   menu.querySelector(".track-menu-button").addEventListener("click", () => {
@@ -3277,7 +3291,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 refresh();
-loadHeaderProfile();
 checkAssets();
 window.setInterval(refresh, 1500);
 window.setInterval(checkAssets, 750);
