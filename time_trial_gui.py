@@ -53,7 +53,7 @@ ACHIEVEMENT_ICON_TYPES = {
     ".jfif": "image/jpeg",
 }
 APP_NAME = "CTR Nitro Fueled - Personal Dashboard"
-APP_VERSION = "CTR - v1.5.7"
+APP_VERSION = "CTR - v1.6.1"
 APP_VERSION_TAG = APP_VERSION.rsplit(" ", 1)[-1]
 GITHUB_REPO = "Nebiros96/CTRNF"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
@@ -554,8 +554,8 @@ def dev_clock(value: str) -> str:
 
 def trial_clock(row: dict[str, str]) -> str:
     raw = (row.get("time_raw") or "").strip()
-    if to_millis(raw) is not None:
-        return dev_clock(raw)
+    if clock_millis(raw) is not None:
+        return raw
     return dev_clock((row.get("time_seconds") or "").strip())
 
 
@@ -966,6 +966,12 @@ class DashboardState:
             trials = read_csv(RESULTS_CSV)
             core.ensure_rally_progression(RALLY_RESULTS_CSV)
             rallies = read_csv(RALLY_RESULTS_CSV)
+            # Mod races remain in the saved history and Time Trial mode, but
+            # do not contribute to any profile overview or summary.
+            mod_tracks = {(row.get("track") or "").strip() for row in tracks if core.is_mod_track(row)}
+            tracks = [row for row in tracks if not core.is_mod_track(row)]
+            trials = [row for row in trials if (row.get("track") or "").strip() not in mod_tracks]
+            rallies = [row for row in rallies if (row.get("track") or "").strip() not in mod_tracks]
             skin_by_raw = {row.get("skin", ""): row for row in skins}
             counts = {}
             for row in [*trials, *rallies]:
@@ -1362,7 +1368,7 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "CTRTimeTrialDashboard/1.5.7"
+    server_version = "CTRTimeTrialDashboard/1.6.1"
 
     def log_message(self, format: str, *args) -> None:
         return

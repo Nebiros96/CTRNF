@@ -316,10 +316,26 @@ def token_progress() -> list[dict]:
 
 
 def _token_award(track: str) -> dict | None:
-    color = (_track_catalog_row(track).get("token") or "").strip()
-    entry = next((item for item in token_progress() if item["color"] == color), None)
-    if not entry or entry["unlocked"] >= entry["total"]:
+    track_row = _track_catalog_row(track)
+    color = (track_row.get("token") or "").strip()
+    tokens = token_progress()
+    entry = next((item for item in tokens if item["color"] == color), None)
+    if not color and (track_row.get("track_game") or "").strip().casefold() == "power charged":
+        available = [item for item in tokens if item["total"] > item["unlocked"]]
+        entry = random.choice(available) if available else None
+    if not entry or entry["total"] <= 0:
         return None
+
+    if entry["unlocked"] >= entry["total"]:
+        # Completed-color tracks can still help finish the remaining colors.
+        remaining = [
+            item for item in tokens
+            if item["color"] != color and item["total"] > item["unlocked"]
+        ]
+        if not remaining:
+            return None
+        entry = random.choice(remaining)
+
     token_index = entry["unlocked"]
     probability = (
         TOKEN_UNLOCK_PROBABILITIES[token_index]
@@ -1527,7 +1543,11 @@ def rally_selection_bonuses(track: str, skin: str, rows: list[dict], catalog: di
     character_id = _character_id(skin, catalog)
     track_id = str((catalog.get('tracks', {}).get(track, {}).get('track_id') or '')).strip()
     level = max(0, min(9, levels.get(track, 0))) if track else 0
-    track_milli = craft.RALLY_BONUS_MILLI[level]
+    # The rally form's Track Bonus preview includes CTR token completion when
+    # the selected track's token set (or every CTR token) has been unlocked.
+    # This value is display-only; score_with_progression applies the token
+    # bonus separately when saving the race.
+    track_milli = craft.RALLY_BONUS_MILLI[level] + _token_bonus_milli(track)
     character_milli = 0
     if character_id:
         stats = _stats_from_rows(rows, catalog)

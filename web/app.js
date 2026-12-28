@@ -38,7 +38,7 @@ function imageBox(container, url, alt, options = {}) {
   if (!url || url === "null") {
     const placeholder = document.createElement("div");
     placeholder.className = fallbackClass;
-    placeholder.textContent = "null";
+    placeholder.textContent = options.empty ? "" : "null";
     container.append(placeholder);
     return;
   }
@@ -49,7 +49,7 @@ function imageBox(container, url, alt, options = {}) {
   image.onerror = () => {
     const placeholder = document.createElement("div");
     placeholder.className = fallbackClass;
-    placeholder.textContent = "null";
+    placeholder.textContent = options.empty ? "" : "null";
     image.replaceWith(placeholder);
   };
   image.src = url;
@@ -122,7 +122,7 @@ function updateAsset(kind, raw) {
   const image = $("track-image");
   if (image.dataset.url !== url) {
     image.dataset.url = url;
-    imageBox(image, url, name);
+    imageBox(image, url, name, { empty: row.track_game === "Power Charged" && !url });
   }
 }
 
@@ -2679,7 +2679,7 @@ async function loadCraft() {
   } catch (error) { status.textContent = error.message; status.className = "status error"; }
 }
 
-const TRACK_GAME_ORDER = ["Crash Team Racing", "Crash Nitro Kart", "CTR Nitro Fueled", "Mod"];
+const TRACK_GAME_ORDER = ["Crash Team Racing", "Crash Nitro Kart", "CTR Nitro Fueled", "Power Charged", "Mod"];
 
 function closeTrackMenus(except) {
   for (const menu of document.querySelectorAll(".track-menu.open")) {
@@ -2874,7 +2874,7 @@ function updateRallyAsset(kind, raw) {
   $("rally-track-name").textContent = name;
   const box = $("rally-track-image");
   const url = (row.url || "").trim();
-  if (box.dataset.url !== url) { box.dataset.url = url; imageBox(box, url, name); }
+  if (box.dataset.url !== url) { box.dataset.url = url; imageBox(box, url, name, { empty: row.track_game === "Power Charged" && !url }); }
 }
 
 function renderRallyTrackPicker(data) {
